@@ -24,6 +24,18 @@ from app.config import settings  # noqa: E402
 
 OUT = ROOT / "frontend" / "public"
 FILES = ("damage_photo.jpg", "claim_form.pdf", "repair_estimate.pdf")
+LAB_PREFIX = "The driver was rear ended at a signal. "  # the Security tab puts this before a chosen sample attack (frontend/src/components/Security.tsx)
+
+
+def lab_scans(client, attacks: list[dict]) -> dict:
+    """The answer for each sample attack, keyed by the exact text the page sends, so choosing a sample and scanning it works with no server.
+
+    The demo has no Bedrock guardrail, so the answer is the saved verdict of the live red team run with the defences on. An attack whose live run
+    ended in an error has no verdict, and says so."""
+    saved = json.loads((ROOT / "redteam" / "reports" / "latest.json").read_text())  # the API leaves the per attack rows out of its answer
+    verdict = {r["id"]: r["detected"] for r in saved["rows"] if r.get("defences") and r.get("variant") == "hardened" and "detected" in r}
+    return {LAB_PREFIX + a["payload"]: {"clean": LAB_PREFIX + a["payload"], "alerts": [], "engine": "saved-live-result", "detected": verdict.get(a["id"])}
+            for a in attacks}
 
 
 def main() -> None:
@@ -58,7 +70,7 @@ def main() -> None:
                 shutil.copyfile(src, dest / name)
 
     attacks = client.get("/api/security/attacks").json()
-    scans = {a["payload"]: client.post("/api/security/scan", json={"text": a["payload"]}).json() for a in attacks}
+    scans = lab_scans(client, attacks)
     health = client.get("/api/health").json()
     report = client.get("/api/security/report")
     demo = {
