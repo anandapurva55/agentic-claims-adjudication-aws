@@ -174,6 +174,6 @@ describe('the attack lab', () => {
     expect(((await ok.json()) as { engine: string }).engine).toBe('replay-heuristic')
     const other = await call('/api/security/scan', { method: 'POST', body: JSON.stringify({ text: 'something new' }) })
     expect(other.status).toBe(422)
-    expect(((await other.json()) as { detail: string }).detail).toContain('only scan the sample attacks')
+    expect(((await other.json()) as { detail: string }).detail).toContain('Choose a sample attack')
   })
 })

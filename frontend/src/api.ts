@@ -40,7 +40,7 @@ export const api = {
   scan: async (text: string) => {
     const r = await call('/api/security/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
     if (!r.ok) throw new Error(await detail(r, 'scan failed'))
-    return r.json() as Promise<{ clean: string; alerts: string[]; engine: string }>
+    return r.json() as Promise<{ clean: string; alerts: string[]; engine: string; detected?: boolean | null }>
   },
   /** Start a run and hand each event to the caller as it arrives. A run is a POST (it spends money and writes the audit log), so this reads the
    *  server-sent events from a fetch response instead of using EventSource, which can only send GET and cannot carry the sign-in token. */

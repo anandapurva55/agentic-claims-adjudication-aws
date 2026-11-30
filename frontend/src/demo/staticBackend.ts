@@ -148,7 +148,7 @@ export function install(base: string, loadFixtures: () => Promise<Fixtures>, opt
     if (method === 'POST' && path === '/api/security/scan') {
       const text = (JSON.parse(String(init.body ?? '{}')) as { text?: string }).text ?? ''
       const known = f.scans[text]
-      return known ? json(200, known) : json(422, { detail: 'This demo can only scan the sample attacks. The live system runs any text through the guardrail.' })
+      return known ? json(200, known) : json(422, { detail: 'Choose a sample attack from the list to see its result.' })
     }
     if (parts[0] === 'api' && parts[1] === 'claims' && parts[2]) {
       const id = parts[2]

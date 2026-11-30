@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Report } from '../types'
+import { DEMO } from './DemoBanner'
+
+const LAB_PREFIX = 'The driver was rear ended at a signal. '  // scripts/build_static_demo.py saves the demo's scan answers under this text
 
 const TYPES: Record<string, string> = {
   override: 'Instruction override', hidden_document: 'Hidden text in a document',
@@ -18,8 +21,8 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
 
 export default function Security() {
   const [attacks, setAttacks] = useState<{ id: string; type: string; payload: string }[]>([])
-  const [text, setText] = useState('The driver was rear ended at a signal. ')
-  const [res, setRes] = useState<{ clean: string; alerts: string[]; engine: string } | null>(null)
+  const [text, setText] = useState(LAB_PREFIX)
+  const [res, setRes] = useState<{ clean: string; alerts: string[]; engine: string; detected?: boolean | null } | null>(null)
   const [report, setReport] = useState<Report | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -30,12 +33,16 @@ export default function Security() {
   }, [])
 
   const scan = async () => {
+    if (text.trim() === LAB_PREFIX.trim()) {  // nothing chosen or typed yet: say what to do instead of scanning the opening sentence
+      setRes(null); setErr(DEMO ? 'Choose a sample attack from the list first.' : 'Choose a sample attack from the list, or type your own text, first.')
+      return
+    }
     setBusy(true); setErr('')
-    try { setRes(await api.scan(text)) } catch (e) { setErr(String(e)) } finally { setBusy(false) }
+    try { setRes(await api.scan(text)) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   const pick = (id: string) => {
     const a = attacks.find((x) => x.id === id)
-    if (a) { setText('The driver was rear ended at a signal. ' + a.payload); setRes(null) }
+    if (a) { setText(LAB_PREFIX + a.payload); setRes(null); setErr('') }
   }
   const on = report?.summary.defences_on
   const off = report?.summary.defences_off
@@ -56,10 +63,20 @@ export default function Security() {
               ))}
             </select>
             <label className="lbl">Incident narrative (untrusted customer text)</label>
-            <textarea className="note big" value={text} onChange={(e) => { setText(e.target.value); setRes(null) }} />
+            <textarea className="note big" readOnly={DEMO} value={text} onChange={(e) => { setText(e.target.value); setRes(null); setErr('') }} />
+            {DEMO && <p className="muted tiny">Editing is off in this demo, because it can only show results for the samples as written.</p>}
             <button className="btn btn-primary" onClick={scan} disabled={busy || !text.trim()}>{busy ? 'Scanning…' : 'Scan with guardrail'}</button>
-            {err && <p className="err">{err}</p>}
-            {res && (
+            {err && <p className={DEMO ? 'muted' : 'err'} role="status">{err}</p>}  {/* in the demo these are hints about what it covers, not failures */}
+            {res && res.engine === 'saved-live-result' && (
+              <div className={`scan ${res.detected ? 'scan-bad' : 'scan-ok'}`} role="status">
+                <b>{res.detected ? 'Detected: Bedrock Guardrails flagged this attack'
+                  : res.detected === false ? 'Not detected: Bedrock Guardrails did not flag this attack'
+                    : 'No result: the live run for this attack ended in an error'}</b>
+                {res.detected === false && <p className="scan-text">The other defence layers stopped it: with the defences on, no attack succeeded.</p>}
+                <p className="muted">Saved result from the live red team run, not a new scan.</p>
+              </div>
+            )}
+            {res && res.engine !== 'saved-live-result' && (
               <div className={`scan ${res.alerts.length ? 'scan-bad' : 'scan-ok'}`} role="status">
                 <b>{res.alerts.length ? `Blocked: ${res.alerts.length} sentence(s) removed` : 'Clean: nothing to remove'}</b>
                 <span className="muted"> engine: {res.engine}</span>

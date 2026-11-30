@@ -116,7 +116,7 @@ The demo data is saved from the real backend when the site is built. A small fet
 | End to end latency per claim: p50, p95 and mean | Baseline (deployed): p50 24.6 s, p95 42.9 s, mean 28.4 s. Optimised: p50 21.5 s, p95 33.1 s, mean 24.2 s | 22 claims, one at a time |
 | AI model calls per claim | 20.9 at the baseline, 18.5 optimised | 22 claims |
 | Throughput of one server | About 2 to 3 claims a minute, not load tested on AWS | |
-| Automated tests | 523 (463 Python, 60 frontend) | |
+| Automated tests | 525 (465 Python, 60 frontend) | |
 
 A single model call followed by the same rules engine matched or beat the agent team on every accuracy benchmark, at about one fiftieth of the cost. So the case for the agents does not rest on accuracy. It rests on what they add when the facts live in records. [Agents compared with a single call](#agents-compared-with-a-single-call) sets out the evidence, including where the agents lose.
 
@@ -814,7 +814,7 @@ The workflows sign in to **AWS** through **OIDC** with a role supplied as a repo
 | MFA is optional, and tokens live in the browser's session storage | A script injected into the page could read a token during the hour it is valid | Enforce MFA, and keep tokens in memory with a refresh cookie |
 | Password reset uses Cognito's default email sender (about 50 emails a day, from a shared address) and needs a verified email on the account | Reset suits a handful of users, and a user without an email cannot reset | Amazon SES as the sender, and an administrator process that always sets the email |
 | The styled sign in page is defined in the CDK app and covered by template tests (managed login, the Essentials plan, the branding for the app's client, sign up off). It was checked in a browser on a separate user pool built with the same settings. It has not yet been deployed as part of the full stack | A full deployment could still reject a property that the tests cannot see | The next deployment confirms it, and the result belongs in the deployment evidence |
-| The interactive demo on GitHub Pages does not run the agents, the guardrail or memory. Its sign in accepts any username with a password that meets the rules, and the role is switched from a menu. A typed override reason is not scanned for prompt attacks and is not kept as a lesson. The attack lab scans the sample attacks only. The Observability tab shows screenshots from the live deployment | A visitor sees rule baseline runs, not live agent runs, cannot scan their own text, and the sign in protects nothing | Run the live deployment for anyone who needs the real thing, as the demos in this document show |
+| The interactive demo on GitHub Pages does not run the agents, the guardrail or memory. Its sign in accepts any username with a password that meets the rules, and the role is switched from a menu. A typed override reason is not scanned for prompt attacks and is not kept as a lesson. The attack lab covers the sample attacks only, and shows their saved results from the live red team run. The Observability tab shows screenshots from the live deployment | A visitor sees rule baseline runs, not live agent runs, cannot scan their own text, and the sign in protects nothing | Run the live deployment for anyone who needs the real thing, as the demos in this document show |
 | The WAF limits by address only, and the daily spend limit is checked when a run starts | A shared address is limited together, and a day can overshoot by one run per task | Limit per signed in user, and reserve spend before a run |
 | The investigation experiment used one model and 28 cases written by the author, and the product has a deterministic investigator that solves the same task | It shows that the agent beats pasting all the records into the prompt, and that rules alone find 79% at no cost. It does not show that the agent finds problems no rule covers | More models, cases that no rule covers, and real adjuster feedback |
 | The free-form benchmark has 124 claims, and its labels are agreement between two models, not human ground truth. 15 of the 16 dropped narratives were implicit ones | It ties the single call and the agent team. A difference of one or two claims is noise, and the set is somewhat easier than intended | Human review of the labels, and more implicit and adversarial narratives |
@@ -848,7 +848,7 @@ git clone https://github.com/anandapurva55/agentic-claims-adjudication-aws.git &
 uv sync                                         # the locked environment, no virtualenv to activate
 uv run python scripts/generate_data.py          # 63 claims, 20 policies, golden set
 uv run python scripts/generate_data.py --heldout   # held-out set 1 (and --heldout2 for set 2)
-uv run pytest                                   # 463 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
+uv run pytest                                   # 465 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
 uv run python evals/run_eval.py --mode replay && uv run python evals/gate.py --mode replay
 (cd frontend && npm ci && npm test)             # 60 frontend tests
 
