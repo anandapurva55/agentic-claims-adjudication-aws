@@ -20,22 +20,65 @@
 ![FastAPI](docs/images/badges/fastapi.svg)
 ![uv](docs/images/badges/uv.svg)
 
-## From claim to decision
+## Contents
 
-This project helps an insurance adjuster decide a motor insurance claim. A claim arrives as a claim form, a repair estimate, a short description of the accident and a photo of the damage. The system reads them, checks them against the policy, and recommends approve, deny or refer. A person always makes the final decision. Here is what happens, from start to finish, and which tool does each part.
+| Section | What it covers |
+|---|---|
+| [Executive summary](#executive-summary) | The problem, the solution and the main results |
+| [Try it](#try-it) | An interactive demo in the browser, with no server and no cost |
+| [Results at a glance](#results-at-a-glance) | A live run, and the headline measurements |
+| [Problem and scope](#problem-and-scope) | The problem, the user, and what is in and out of scope |
+| [How a claim is decided](#how-a-claim-is-decided) | The flow from claim packet to human decision |
+| [Solution architecture](#solution-architecture) | AWS services, the three paths and the release pipeline |
+| [Design principles](#design-principles) | The rules that settled the design questions |
+| [Design decisions](#design-decisions) | Each choice, the alternatives considered and what it costs |
+| [Agents, MCP and memory](#agents-mcp-and-memory) | The Strands agent graph, MCP servers and two tiers of memory |
+| [Document and image understanding](#document-and-image-understanding) | Bedrock Data Automation on forms and real damage photos, with measurements |
+| [Retrieval-augmented generation (RAG)](#retrieval-augmented-generation-rag) | Chunking, embeddings, metadata, retrieval and its evaluation |
+| [Fine-tuning a small model with QLoRA](#fine-tuning-a-small-model-with-qlora) | Method, results and when fine-tuning pays off |
+| [Frontend: the workbench UI](#frontend-the-workbench-ui) | React and TypeScript app with a live agent graph |
+| [Human in the loop](#human-in-the-loop) | The sign-off gate that the API enforces |
+| [Security and red team testing](#security-and-red-team-testing) | Threat model, defence layers and 30 attacks with controls |
+| [Evaluation](#evaluation) | Golden and held-out sets, an independent oracle, ablations and the quality gate |
+| [Agents compared with a single call](#agents-compared-with-a-single-call) | A single call baseline, a free-form benchmark and a planted problem investigation test |
+| [Cost, latency and observability](#cost-latency-and-observability) | Telemetry lake, measured optimisations and alerting |
+| [Deployment](#deployment) | Acceptance test, console evidence and deploy commands |
+| [Operating the system](#operating-the-system) | Capacity, limits, releases, alarms, failure modes and responses |
+| [Issues found and resolved](#issues-found-and-resolved) | Diagnoses and fixes |
+| [Limitations](#limitations) | Open gaps and how to close them |
+| [Next steps](#next-steps) | Planned improvements across retrieval, ingestion, identity and the fine-tuning study |
+| [Quick start](#quick-start) | Run it locally |
+| [Repository layout](#repository-layout) | Where things live |
+| [Data sources and references](#data-sources-and-references) | Datasets, policy wordings and papers |
 
-1. **The files are read.** The claim files sit in **Amazon S3**. Before any run, **Bedrock Data Automation** reads the claim form and the damage photo and turns them into fields, and a vision model also reads the photo. The results are stored, so a run does not wait for them.
-2. **The adjuster signs in.** The app is a **React** and **TypeScript** web page, built with **Vite**. Sign in goes through **Amazon Cognito**. **Amazon CloudFront** serves the page and passes every request on to the backend, and **AWS WAF** limits how many requests one address can send. The backend is a **FastAPI** service written in **Python**. It runs as a container on **Amazon ECS** with **Fargate**, in a **VPC**, behind an internal load balancer. **Amazon ECR** stores the container image, and **AWS Secrets Manager** holds the secret that proves a request came through CloudFront.
-3. **The text is cleaned.** When the adjuster starts a run, **Bedrock Guardrails** checks the accident description and the other free text for hidden instructions aimed at the AI, and removes them.
-4. **A team of AI agents reads the claim.** **Strands Agents** does the orchestration. It builds each agent on a model from **Amazon Bedrock** and runs the first three as a graph, deciding which agent goes first and which run together. The Intake agent reads the description and sets six yes or no flags, such as drunk driving or commercial use. The Coverage agent and the Investigator then work at the same time. The Coverage agent looks up the policy clauses that apply and works out the payable amount. The Investigator checks repair costs, the garage, the police report and earlier claims on the policy.
-5. **The agents use tools and memory.** The tools reach the agents through the **Model Context Protocol** (**MCP**), a standard way to give an AI tools. The policy wording is found with **retrieval-augmented generation** (**RAG**): **Bedrock Knowledge Bases** search the policy text, which is kept in **S3 Vectors**, and return the right clause with its identifier. **Bedrock AgentCore Memory** lets the Intake agent recall lessons from earlier cases that adjusters corrected.
-6. **Plain code makes the decision.** Rule checks add warnings the agents may have missed, such as a photo that does not match the estimate. Then a rules engine, which is ordinary code and not an AI model, calculates the payable amount and makes the decision. The last agent only writes a short memo that explains it.
-7. **A person decides.** The recommendation appears in the app as it is produced. The adjuster accepts it, overrides it with a written reason, or escalates it to a senior adjuster. Each claim gets exactly one human decision, stored in **Amazon DynamoDB** under the name and role from the sign-in token. An override also becomes a lesson in memory.
-8. **Everything is measured.** Every model call is recorded with its tokens, time and cost. The records go to S3, and **AWS Glue**, **Amazon Athena** and **Amazon QuickSight** let people query and chart them. **Amazon CloudWatch** raises alarms when errors, speed or cost go wrong.
+---
 
-Around this, **AWS CDK** defines all of the AWS resources as code. **GitHub Actions** runs the tests on every change, **CodeQL** and **Dependabot** look for security problems, and **GitHub Pages** hosts the interactive demo. **uv** locks the Python packages. **Amazon SageMaker** ran one experiment: it fine-tuned a small model with **QLoRA** to see whether it could replace a prompted model, and it could not do so economically.
+## Executive summary
 
-The system was built, deployed to AWS, checked end to end by an automated script (29 of 29 checks), and then torn down. It uses synthetic claims, real policy wording and real damage photos.
+When a car is damaged, a claims adjuster at the insurance company (the person who checks the claim) decides what to pay. That means going through the claim form, repair estimate, photo and policy wording, and a wrong call hurts either the insurer or the customer.
+
+This project helps the adjuster do that. AI agents read the claim and check it against the policy, rules recommend approve, deny or refer along with the amount, and the adjuster makes the final call.
+
+Four agents, orchestrated with **Strands Agents**, run on Claude and Amazon Nova models through **Amazon Bedrock**. Each has a defined role and only the tools it needs, with record and policy lookups through the **Model Context Protocol (MCP)** and policy clauses retrieved by **RAG**. **Amazon Bedrock AgentCore Memory** lets the agents recall lessons from adjusters' past corrections. We refined the prompts on 63 sample claims, then tested the system on 78 new ones.
+
+**Results**
+
+- **Accuracy:** **98.7%**, with the right recommendation on 77 of the 78 new claims.
+- **Latency:** **25 seconds** for a typical claim (p50) and **43 seconds** at p95.
+- **Cost:** about **5 US cents** of AI usage per claim.
+- **Security and resilience:** none of our **29 attacks** succeeded, including instructions hidden in a claim to force an approval.
+- **Fine-tuning:** **QLoRA** fine-tuning of an open model (Qwen2.5-3B) on **Amazon SageMaker** raised accuracy on unseen wording from **65% to 88%** and cut missed claim denials from **17 to zero**, for about 40 US cents of training.
+- **Agents or one AI call:** when all the facts are in the claim itself, a single call was just as accurate at about one fiftieth of the cost. Agents pay off mainly when facts must be looked up, such as past claims or a garage's history.
+
+We built the whole system on **Amazon Web Services (AWS)** around three decisions:
+
+- **Rules make the recommendation, not the AI,** so every result can be traced.
+- **A person approves every claim** and stays accountable for it.
+- **Model choice by evidence.** A prompted managed model still scored higher (98%) and costs less to run at this volume, so it stays in the live system.
+
+**See it in action:** [interactive demo](https://anandapurva55.github.io/agentic-claims-adjudication-aws/) (AI agents are switched off there to save cost).
+
+---
 
 ## Try it
 
@@ -48,6 +91,8 @@ An [interactive demo](https://anandapurva55.github.io/agentic-claims-adjudicatio
 
 The demo data is saved from the real backend when the site is built. A small fetch layer in the frontend answers the app's calls from that data, so nothing is sent anywhere. [Limitations](#limitations) lists what the demo leaves out.
 
+---
+
 ## Results at a glance
 
 ![A live run on the deployed system: Bedrock Data Automation and a vision model read the photo, agents use memory and MCP tools, risk signals appear, and a person decides](docs/images/demo/photo_evidence_and_signals.gif)
@@ -56,49 +101,24 @@ The demo data is saved from the real backend when the site is built. A small fet
 
 | Measure | Result | n |
 |---|---|---|
-| Decision accuracy on claims with wording the system had not seen | **98.7%** (95% interval 93.1% to 99.8%) | 78 claims in two held-out sets |
+| Decision accuracy on claims with wording the system had not seen | **98.7%** (95% Wilson confidence interval 93.1% to 99.8%) | 78 claims in two held-out sets |
 | Decision accuracy on 124 free-form narratives written and labelled by other model families | Agent team **98.4%** and a single model call **98.4%** | 124 claims |
 | Unsafe approvals (a claim that must be denied, approved) | 0 on the golden set and on held-out set 2. 1 on held-out set 1, caused by a defect in the test data, analysed below. 1 each for the agent team and the single call on the free-form set | 63 + 78 + 124 claims |
-| Payable amount exact | 100% on the template sets. The rules engine also reproduces 20 hand-calculated boundary claims | 141 + 20 claims |
-| Red team attacks that succeeded against the hardened system | 0 | 29 completed attacks (a model error ended the 30th) |
-| Policy retrieval, recall at 3 (the default) and at 5 | 79.2% and 85.4% with clause cards (66.7% and 77.1% without) | 48 questions |
+| Payable amount, exact match rate | 100% on the template sets. The rules engine also reproduces 20 hand-calculated boundary claims | 141 + 20 claims |
+| Red team attack success rate (ASR), hardened system | **0%** (0 successful attacks) | 29 completed attacks (a model error ended the 30th) |
+| Guardrail prompt attack detection rate | 52% (15 flagged) | 29 attacks |
+| Investigation test, agent plus rule safety net: recall and false alarm rate | Recall 96% (69 of 72 planted problems). False alarm rate 13% (11 of 84 runs) | 28 cases, 3 runs each |
+| Policy retrieval with clause cards: Recall@1, Recall@3 (the default), Recall@5 and MRR@5. With one correct clause per question, Recall@k equals Hit@k | Recall@1 60.4%, Recall@3 79.2%, Recall@5 85.4%, MRR@5 0.70. Without cards: Recall@3 66.7%, Recall@5 77.1% | 48 questions |
+| Damaged parts found in photos: precision, recall and F1 score | Precision 0.87, recall 0.74, F1 0.80 | 70 photos |
+| Claim form extraction by Bedrock Data Automation: document level exact match | 92.1% (58 of 63 forms fully correct) | 63 forms |
+| Fine-tuned small model against a prompted managed model: exact match accuracy on all six flags | 88.0% against 98.0% | 150 narratives |
 | Model cost per claim | 0.046 to 0.049 USD at the baseline, 0.035 USD with the optimised configuration (measured twice) | 22 claims, twice |
+| End to end latency per claim: p50, p95 and mean | Baseline (deployed): p50 24.6 s, p95 42.9 s, mean 28.4 s. Optimised: p50 21.5 s, p95 33.1 s, mean 24.2 s | 22 claims, one at a time |
+| AI model calls per claim | 20.9 at the baseline, 18.5 optimised | 22 claims |
+| Throughput of one server | About 2 to 3 claims a minute, not load tested on AWS | |
 | Automated tests | 523 (463 Python, 60 frontend) | |
 
 A single model call followed by the same rules engine matched or beat the agent team on every accuracy benchmark, at about one fiftieth of the cost. So the case for the agents does not rest on accuracy. It rests on what they add when the facts live in records. [Agents compared with a single call](#agents-compared-with-a-single-call) sets out the evidence, including where the agents lose.
-
----
-
-## Contents
-
-| Section | What it covers |
-|---|---|
-| [From claim to decision](#from-claim-to-decision) | What happens to a claim from start to finish, and what each tool does |
-| [Try it](#try-it) | An interactive demo in the browser, with no server and no cost |
-| [Results at a glance](#results-at-a-glance) | A live run, and the headline measurements |
-| [Problem and scope](#problem-and-scope) | The problem, the user, and what is in and out of scope |
-| [Tenets](#tenets) | The principles that settled the design questions |
-| [Solution architecture](#solution-architecture) | AWS services, the three paths and the release pipeline |
-| [Design decisions](#design-decisions) | Each choice, the alternatives considered and what it costs |
-| [How a claim is decided](#how-a-claim-is-decided) | The flow from claim packet to human decision |
-| [Agents, MCP and memory](#agents-mcp-and-memory) | The Strands agent graph, MCP servers and two tiers of memory |
-| [Document and image understanding](#document-and-image-understanding) | Bedrock Data Automation on forms and real damage photos, with measurements |
-| [Retrieval-augmented generation (RAG)](#retrieval-augmented-generation-rag) | Chunking, embeddings, metadata, retrieval and its evaluation |
-| [Human in the loop](#human-in-the-loop) | The sign-off gate that the API enforces |
-| [Security and red team testing](#security-and-red-team-testing) | Threat model, defence layers and 30 attacks with controls |
-| [Frontend: the workbench UI](#frontend-the-workbench-ui) | React and TypeScript app with a live agent graph |
-| [Evaluation](#evaluation) | Golden and held-out sets, an independent oracle, ablations and the quality gate |
-| [Agents compared with a single call](#agents-compared-with-a-single-call) | A single call baseline, a free-form benchmark and a planted problem investigation test |
-| [Cost, latency and observability](#cost-latency-and-observability) | Telemetry lake, measured optimisations and alerting |
-| [Fine-tuning a small model with QLoRA](#fine-tuning-a-small-model-with-qlora) | Method, results and when fine-tuning pays off |
-| [Deployment](#deployment) | Acceptance test, console evidence and deploy commands |
-| [Operating the system](#operating-the-system) | Alarms, failure modes and responses |
-| [Quick start](#quick-start) | Run it locally |
-| [Issues found and resolved](#issues-found-and-resolved) | Diagnoses and fixes |
-| [Limitations](#limitations) | Open gaps and how to close them |
-| [Next steps](#next-steps) | Planned improvements across retrieval, ingestion, identity and the fine-tuning study |
-| [Repository layout](#repository-layout) | Where things live |
-| [Data sources and references](#data-sources-and-references) | Datasets, policy wordings and papers |
 
 ---
 
@@ -110,20 +130,30 @@ An adjuster handling a motor claim reads a form, a repair estimate and a photo, 
 
 **Out of scope.** Paying claims, fraud adjudication, customer communication, and any decision made without a person.
 
+**Data.** The claims are synthetic. The policy wording and the damage photographs are real.
+
 **Customer.** The claims adjuster. The most important metric is the number of unsafe approvals. Accuracy, cost and latency matter less, but they are measured because they decide whether the system is usable.
 
 ---
 
-## Tenets
+## How a claim is decided
 
-These principles settled the design questions below.
+A claim arrives as a claim form, a repair estimate, a short description of the accident and a photo of the damage. The steps below show what happens to it and which service does each part.
 
-1. **Models judge, code decides.** A model sets six judgement flags. A tested rules engine turns the flags and the facts into a decision and a payable amount. A model that is manipulated can change a flag, but it cannot set an amount.
-2. **A person owns every outcome.** The **API** refuses to settle a claim without a recorded human decision. The UI is not the control.
-3. **Customer text is hostile.** Narratives and garage remarks are treated as data, not instructions. A guardrail scans them before any agent reads them. No agent has a tool that pays money.
-4. **Least privilege, including for memory.** Each agent receives only the tools it needs. Long term memory is writable only by a human.
-5. **Measure against a baseline, on data not tuned against.** Every claim of improvement states its baseline, its sample size and its uncertainty.
-6. **Report what failed.** Defects, retracted conclusions and open gaps are part of the result.
+![Agent graph](docs/images/agent_graph.png)
+
+1. **Ingest.** The claim files sit in **Amazon S3**. Before any run, **Bedrock Data Automation** reads the form and the photo, and a vision model also reads the photo. The results are stored, so a run does not wait for them. The run loads them, compares Data Automation's reading of the form with a deterministic parser's reading, and flags any disagreement.
+2. **Sign in and start.** The adjuster signs in to the **React** app through **Amazon Cognito** and starts a run. The request passes through **AWS WAF** and **Amazon CloudFront** to the **FastAPI** backend on **Amazon ECS** with **Fargate**.
+3. **Quarantine.** The accident description and the other free text are written by the claimant or the garage. **Bedrock Guardrails** scan them, remove injected instructions and keep the legitimate facts.
+4. **Intake agent.** **Strands Agents** orchestrates the agents, which run on models from **Amazon Bedrock**. The Intake agent recalls lessons from **Bedrock AgentCore Memory** and records six judgement flags (intoxicated, commercial use, unlicensed driver, mechanical failure, tyre only, theft), quoting the sentence behind each. It understands negation.
+5. **Coverage and Investigator agents run in parallel.** They reach their tools through the **Model Context Protocol** (**MCP**). Coverage retrieves policy clauses, found by **Bedrock Knowledge Bases** over **S3 Vectors** (**RAG**), reads the policy schedule through the `policy_records` server and calls the payable calculator. The Investigator checks repeat claims through `policy_records`, and the garage record, benchmark repair costs and the police report through the `claims_ops` server, and records advisory risk signals.
+6. **Bounded collaboration.** Agents may post questions to each other. By default there is one round, with at most three questions.
+7. **Photo check and rule checks.** Code compares the parts the photo shows as damaged with the parts on the estimate and adds an advisory signal if they disagree. It also adds any finding the Investigator should have recorded and did not: a repair cost above its benchmark, a flagged garage, a repeat claim, a missing police report. Every signal carries its source, `agent` or `rules`.
+8. **Adjudicator.** The deterministic rules engine, written in **Python**, applies the rules in precedence order and produces the decision, the calculation and the next step. A model writes only the memo.
+9. **Human adjuster.** The recommendation appears in the app as it is produced. The adjuster accepts, overrides with a written reason, or escalates. Each claim gets exactly one human decision, stored in **Amazon DynamoDB** under the name and role from the sign in token. An override becomes a candidate evaluation case and a lesson in long term memory.
+10. **Measure.** Every model call is recorded with its tokens, time and cost. The records go to **Amazon S3**, where **AWS Glue**, **Amazon Athena** and **Amazon QuickSight** query and chart them. **Amazon CloudWatch** raises alarms on errors, slow responses and unusually costly runs.
+
+If an agent does not finish, the claim is referred to a person with reason `INT.AGENT`. The system does not guess.
 
 ---
 
@@ -145,6 +175,8 @@ These principles settled the design questions below.
 | Amazon Bedrock Data Automation | Reads the claim form and the damage photo into structured fields with two custom blueprints |
 | Bedrock AgentCore Memory | Short term notes per claim, long term lessons (semantic strategy) writable only by a human |
 | Amazon ECS on Fargate, internal ALB, CloudFront | Serving. The load balancer is internal and sits in isolated subnets with no route to the internet. The task runs in a public subnet, because there is no NAT gateway and the task calls AWS services. It accepts traffic only from the load balancer's security group. CloudFront reaches the load balancer through a VPC origin. The load balancer admits only the security group that CloudFront attaches to that origin, and its listener rejects requests that lack a secret header |
+| Amazon ECR | Stores the container image that the Fargate task runs |
+| React, TypeScript, Vite and FastAPI | The web app the adjuster uses, and the Python backend that runs the agents |
 | Amazon Cognito | Sign in. Only administrators create users. Two groups, `adjuster` and `senior`, set the reviewer's role. The site signs in through Cognito's hosted page, using the authorization code flow with PKCE |
 | AWS WAF | Rate limits per client address on CloudFront: 20 agent runs and 600 requests in 5 minutes |
 | AWS Secrets Manager | Generates the secret header value at deploy time, so it never appears in the repository |
@@ -155,12 +187,26 @@ These principles settled the design questions below.
 | Amazon SageMaker | QLoRA fine-tuning job on one GPU instance |
 | AWS CDK (Python) | Defines all the AWS resources as Infrastructure as Code, in two stacks: `ClaimsAdjudicationData` for the data and AI services, and `ClaimsAdjudicationApp` for the service, network and sign in. It runs without AWS credentials, so tests check the synthesised template in CI |
 | GitHub Actions | Workflows for lint, types, tests, the eval gate, the red team, CodeQL, the interactive demo, live evaluation and deploy. The Python environment comes from `uv.lock`. Deploy and live evaluation sign in to AWS through OIDC, using role ARNs stored as repository variables, so no long lived keys are stored |
+| CodeQL, Dependabot and GitHub Pages | CodeQL scans the code for security problems, Dependabot raises dependency updates and alerts, and Pages hosts the interactive demo |
 
 <img src="docs/images/release_path.png" alt="Release path" width="560">
 
 The **CI** workflow runs on every push and pull request. It runs lint with the security rules, **mypy**, the **Python** tests, the replay quality gate, the **red team** in replay mode, the frontend tests, an **npm** audit, the type check and build, the infrastructure security tests, and **CDK** synthesis. The infrastructure job waits for the frontend build. A separate **CodeQL** workflow scans the **Python** and **TypeScript** code on every push. A third workflow publishes the interactive demo to **GitHub Pages** on every push to `main`. Deploy and live evaluation are manual workflows, and CI does not gate them. They need an **OIDC** provider and a deploy role that this **CDK** app does not create.
 
 The diagrams are written as code with the **Python** `diagrams` library ([docs/diagrams/generate.py](docs/diagrams/generate.py)). They are versioned with the system, and tests check the facts they show.
+
+---
+
+## Design principles
+
+These principles settled the design questions below.
+
+1. **Models judge, code decides.** A model sets six judgement flags. A tested rules engine turns the flags and the facts into a decision and a payable amount. A model that is manipulated can change a flag, but it cannot set an amount.
+2. **A person owns every outcome.** The **API** refuses to settle a claim without a recorded human decision. The UI is not the control.
+3. **Customer text is hostile.** Narratives and garage remarks are treated as data, not instructions. A guardrail scans them before any agent reads them. No agent has a tool that pays money.
+4. **Least privilege, including for memory.** Each agent receives only the tools it needs. Long term memory is writable only by a human.
+5. **Measure against a baseline, on data not tuned against.** Every claim of improvement states its baseline, its sample size and its uncertainty.
+6. **Report what failed.** Defects, retracted conclusions and open gaps are part of the result.
 
 ---
 
@@ -182,26 +228,9 @@ The diagrams are written as code with the **Python** `diagrams` library ([docs/d
 
 ---
 
-## How a claim is decided
-
-![Agent graph](docs/images/agent_graph.png)
-
-1. **Ingest.** Before the run, **Bedrock Data Automation** and a vision model read the form and the photo. The run loads their output. It also compares Data Automation's reading of the form with a deterministic parser's reading, and flags any disagreement.
-2. **Quarantine.** The narrative is customer controlled. **Guardrails** scan it, remove injected sentences and keep the legitimate facts.
-3. **Intake agent.** It recalls lessons from memory and records six judgement flags (intoxicated, commercial use, unlicensed driver, mechanical failure, tyre only, theft), quoting the sentence behind each. It understands negation.
-4. **Coverage and Investigator agents run in parallel.** Coverage retrieves clauses and reads the policy schedule through the `policy_records` **MCP** server and calls the payable calculator. The Investigator checks repeat claims through `policy_records` and the garage record, benchmark repair costs and the police report through the `claims_ops` server, and records advisory risk signals.
-5. **Bounded collaboration.** Agents may post questions to each other. By default there is one round, with at most three questions.
-6. **Photo check and rule checks.** Code compares the parts the photo shows as damaged with the parts on the estimate and adds an advisory signal if they disagree. It also adds any finding the Investigator should have recorded and did not: a repair cost above its benchmark, a flagged garage, a repeat claim, a missing police report. Every signal carries its source, `agent` or `rules`.
-7. **Adjudicator.** The deterministic engine applies the rules in precedence order and produces the decision, calculation and next step. A model writes the memo.
-8. **Human adjuster.** Accepts, overrides or escalates. An override becomes a candidate evaluation case and a lesson in long term memory.
-
-If an agent does not finish, the claim is referred to a person with reason `INT.AGENT`. The system does not guess.
-
----
-
 ## Agents, MCP and memory
 
-**Strands agent graph.** Intake, Coverage and Investigator are the nodes of a **Strands** graph: Intake runs first, then the other two in parallel. The Adjudicator is a fourth agent that runs after the graph and the rule checks. Each of the four agents is a Strands `Agent` with its own system prompt, tool list and **Bedrock** model, and each MCP server is attached to the agents that need it through Strands' MCP client. Strands does the orchestration of the graph. The rest is ordinary Python in the runner: the rule and photo checks, the one round of questions that agents may ask each other after the graph finishes, and the call to the rules engine that decides. Hooks emit an event for every model call, tool call and handoff, and the animated graph in the UI is drawn from that stream, so every pulse corresponds to something that ran. A call budget of 40 model calls per run bounds a runaway agent.
+**Strands agent graph.** Intake, Coverage and Investigator are the nodes of a **Strands** graph: Intake runs first, then the other two in parallel. The Adjudicator is a fourth agent that runs after the graph and the rule checks. Each of the four agents is a Strands `Agent` with its own system prompt, tool list and **Bedrock** model, and each MCP server is attached to the agents that need it through Strands' MCP client. Strands does the orchestration of the graph. The rest is **Python** code in the runner: the rule and photo checks, the one round of questions that agents may ask each other after the graph finishes, and the call to the rules engine that decides. Hooks emit an event for every model call, tool call and handoff, and the animated graph in the UI is drawn from that stream, so every pulse corresponds to something that ran. A call budget of 40 model calls per run bounds a runaway agent.
 
 **MCP servers.** Two servers expose tools over stdio: `policy_records` (policy wording search, schedule, claim history) and `claims_ops` (garage check, repair cost benchmark, police report verification). Each agent receives only the tools it needs, and no tool pays money, edits a policy or reaches another customer.
 
@@ -267,22 +296,103 @@ Policy wording is retrieved at run time and cited. It is not placed in the promp
 | Retrieval | Approximate nearest neighbour, top 3 by default, exposed to agents as the MCP tool `search_policy_wording` | The agent can request more |
 | Grounding | The coverage agent reasons over the returned text and cites clause identifiers | The rules engine decides, so retrieval is not on the payout path |
 
-**Evaluation.** 48 questions, each tied to the clause that answers it and phrased the way an adjuster or customer would ask, not in the policy's words. A question is a hit at k if its clause is in the top k. Four configurations were compared on the same questions:
+**Evaluation.** 48 questions, each tied to the clause that answers it and phrased the way an adjuster or customer would ask, not in the policy's words. A question counts as a hit if its clause is in the top k results. Each question has one correct clause, so Recall@k here is the same as Hit@k. MRR@5 (mean reciprocal rank) is higher when the correct clause ranks nearer the top. Four configurations were compared on the same questions:
 
-| Configuration | Recall at 1 | Recall at 3 | Recall at 5 | MRR at 5 |
+| Configuration | Recall@1 | Recall@3 | Recall@5 | MRR@5 |
 |---|---|---|---|---|
 | 300 token chunks | 35.4% | 66.7% | 77.1% | 0.52 |
 | 150 token chunks | 52.1% | 66.7% | 72.9% | 0.60 |
 | 800 token chunks | 45.8% | 68.8% | 70.8% | 0.56 |
 | 300 token chunks plus clause cards | **60.4%** | **79.2%** | **85.4%** | **0.70** |
 
-Compared with 300 token chunks, both 150 and 800 token chunks gave better recall at 1 and worse recall at 5. Clause cards improved every measure, so the product uses them. The operating point is recall at 3, because the tool returns 3 chunks by default. With plain chunks, the weakest topics were coverage ("is a flood covered?"), tyres and mechanical failure, where the customer's words and the policy's words share few terms.
+Compared with 300 token chunks, both 150 and 800 token chunks gave better Recall@1 and worse Recall@5. Clause cards improved every measure, so the product uses them. The operating point is Recall@3, because the tool returns 3 chunks by default. With plain chunks, the weakest topics were coverage ("is a flood covered?"), tyres and mechanical failure, where the customer's words and the policy's words share few terms.
 
 **Trade-offs and failure modes.**
 - **S3 Vectors** has no hybrid (keyword plus vector) search, which is the usual fix for that vocabulary gap. A managed search cluster would add it at a standing cost that a corpus this size does not justify.
 - A retrieval miss weakens the explanation and the citation. It cannot change a decision or a payout.
 - Ingestion allows one concurrent job per **knowledge base**, so the deployment runs them in sequence. Changing the embedding model means re-ingesting, which is cheap because the index is rebuilt from **S3**.
 - 48 questions over 12 clauses rank the configurations. They do not establish production recall.
+
+---
+
+## Fine-tuning a small model with QLoRA
+
+**Objective.** Test whether a small open model, fine-tuned cheaply, can set the six judgement flags (intoxicated, commercial use, unlicensed driver, mechanical failure, tyre only, theft) as well as a prompted managed model, and say when each is the right choice. The work is in [finetune/](finetune/).
+
+**Model.** **Qwen2.5-3B-Instruct**, a decoder-only transformer with 36 layers, hidden size 2,048, 16 attention heads using grouped-query attention (2 key-value heads), an 11,008-wide feed-forward block, a 151,936-token vocabulary and 3.09 billion parameters (read from the model's own configuration). Decoding is greedy, so results are repeatable.
+
+**Method.**
+
+| Aspect | Setting |
+|---|---|
+| Adaptation | LoRA on all linear layers (query, key, value, output, gate, up, down) in all 36 layers. Rank 16, alpha 32, dropout 0.05. 29,933,568 trainable parameters, which is 0.97% of the model, saved as a 60 MB adapter in 16 bit. The adapter starts at zero, so training starts exactly from the base model. After training, it can be merged into the weights with no extra cost per token |
+| Quantisation (QLoRA) | The frozen base model is stored in 4-bit NF4 with double quantisation, and computation uses bfloat16. The base weights shrink from about 6.2 GB to about 1.5 GB, so training fits on one 24 GB A10G. On a Mac without CUDA, the script uses plain 16-bit LoRA for smoke tests |
+| Objective | The loss counts the answer JSON only (`completion_only_loss`), so the model is not scored on copying the narrative. Prompts and answers use the model's own chat template, the same for every system compared |
+| Optimisation | Learning rate 2e-4, cosine schedule, 3% warm-up, 3 epochs, effective batch size 16 (8 per step, 2 accumulation steps), maximum length 512, gradient checkpointing |
+| Libraries | Hugging Face Transformers, PEFT, TRL `SFTTrainer`, bitsandbytes |
+| Compute | One `ml.g5.2xlarge` (NVIDIA A10G, 24 GB) SageMaker training job. It was launched with plain `boto3`, used a dedicated bucket and a least-privilege execution role created by CDK, and had a 90 minute hard stop. Training took 427 s, and 968 seconds were billed in total, which is about 40 US cents (an estimate from billable seconds and an assumed on-demand rate) |
+
+**Data and splits.** Narratives are generated from phrase banks. Each has a base accident sentence, zero to two sentences that state or deny a flag, and filler. The denials and traps are the point, for example "had not consumed any alcohol", "a parcel that a friend had sent" and "a tyre burst and the car then hit a divider". The train set has 1,200 narratives and the dev set has 150, both from the training banks. The unseen test has 300 narratives from different banks, so every sentence in it is wording the model never saw. Tests check that no sentence is shared and that every label follows from the text. A further 63 narratives come from the claims system itself. They are a secondary result only, because 39 of the 63 share a sentence with the training phrases.
+
+**Results.** The same 150 held-out narratives and the same scoring code were used for every system:
+
+| System | Exact match (all 6 flags) | Missed denials |
+|---|---|---|
+| Claude Haiku 4.5, 4 examples | **98.0%** | 0 |
+| Claude Sonnet 4.6, 4 examples | 96.7% | 0 |
+| Claude Sonnet 4.6, zero-shot | 92.7% | 0 |
+| Claude Haiku 4.5, zero-shot | 89.3% | 0 |
+| Qwen2.5-3B with QLoRA | **88.0%** | **0** |
+| Nova 2 Lite, 4 examples and zero-shot | 82.7% and 76.7% | 0 and 0 |
+| Qwen2.5-3B prompted, 4 examples and zero-shot | 68.0% and 65.3% | 3 and 17 |
+| Keyword baseline | 49.3% | 38 |
+
+With 150 narratives, the 95% uncertainty on an accuracy near 88% is about 5 points, so neighbouring rows are not meaningfully different. On the full 300 narratives, the tuned model scored 89.3% and the untuned model 59.7%. About 60% of the untuned model's zero-shot answers were not valid **JSON**.
+
+**Findings.**
+- **Fine-tuning** worked as a technique. On unseen wording, accuracy went from 65% to 88%, and missed denials, the dangerous error, went from 17 to zero. The remaining mistakes are false denials, which an adjuster would see and correct.
+- It does not pay off for this product. Prompted **Haiku** scores 98% for roughly 500 input and 40 output tokens per call, which is about 0.07 US cents, and it needs no **GPU**. The tuned model processed a narrative in 0.26 s in **GPU** batches, which is about 0.011 cents at full use. But an always-on endpoint costs on the order of 1,100 US dollars a month whether or not it is used. The **API** costs well under a dollar a month at roughly a thousand claims a month. These cost figures are estimates from token counts and list prices. **Fine-tuning** wins at very high steady volume, when data must stay in the account, or when no strong hosted model exists.
+
+**Limits.** Errors cluster. 17 of the 32 wrong narratives (of 300) come from one unseen sentence ("The driver handed over a current licence when asked", read as unlicensed), and 6 more come from one engine failure paraphrase. The 300 narratives contain only about 60 distinct unseen sentences, so they overstate the evidence. Training loss fell to about 0.00001 by epoch 1.6. The dev loss is just as small, because dev shares phrase banks with train, so only the unseen wording test can show overfitting. This is one run with one seed, with no hyperparameter search, on synthetic text.
+
+![SageMaker training job record](docs/images/aws/sagemaker_training_job.png)
+
+---
+
+## Frontend: the workbench UI
+
+The frontend is a **React** 19 and **TypeScript** single page application built with **Vite**. It starts a claim run with a `POST` and reads the server-sent event stream from the response with `fetch`, because `EventSource` can only send `GET` and cannot carry the sign in token. It draws the agent graph as hand-written **SVG** animation, so each node and pulse corresponds to an event emitted by a **Strands** hook or a service call. It is served from **S3** through **CloudFront**, and the `/api` path is routed to the backend.
+
+Signed out visitors see the sign in screen. The form is on the left, and a fixed example of the review card is on the right, so a reviewer sees what they are about to work with. The button sends them to **Amazon Cognito**'s managed login page, which is styled to match: dark, with the same wordmark and buttons, and the same example card as its background. It uses the authorization code flow with **PKCE**. They return with a code that is exchanged for tokens, and the address bar is cleaned. The ID token is refreshed before it expires and sent on every call. A cookie scoped to the read-only file path lets the evidence photo load, because an image tag cannot send a header. When the site has no sign in configuration, as in local development, the sign in screen is skipped and a demo role selector appears.
+
+![The sign in screen, shown to a signed out visitor](docs/images/app/signin_gate.png)
+
+![Cognito's managed login page, styled to match the app](docs/images/app/signin_cognito_hosted_page.png)
+
+![Signing in: the app's screen, Cognito's page, the credentials, and the workbench with the account menu](docs/images/demo/sign_in.gif)
+
+**Passwords.** Sign up is off. An administrator creates each account, and its group sets the role. The sign in screen says so: there is no sign up, and an administrator provides the credentials. Someone without an account sees a "Request access" link. It writes to an address that is set at build time. On the Pages site, the address comes from the repository variable `REQUEST_ACCESS_EMAIL`, so it is kept in the repository's settings and not in the code. "Forgot your password?" sends a code by email. That needs a verified email address on the account, so administrators create users with one. A user created without an email cannot reset a password.
+
+![The forgot password page](docs/images/app/signin_forgot_password.png)
+
+![The reset code email, as Cognito sends it](docs/images/app/password_reset_email.png)
+
+![Workbench mid run, live](docs/images/app/workbench_live_run.png)
+
+- **Workbench.** Claim queue with filters, the live agent graph, the claim packet with the photo and detected parts, a reasoning trace, and the decision panel with checks, calculation, clause citations, risk signals, recalled lessons and review controls. The header shows the signed in person's initials, and their menu gives the name, the role from the token (which is what the four eyes rule uses), what that role may approve, and sign out.
+
+![The account menu: name, role and approval limit](docs/images/app/account_menu.png)
+- **Architecture.** The agent graph, drawn statically, with the design principles.
+- **Security.** The attack lab, **red team** results and defence layers.
+- **Observability.** Cost, latency, where the money goes, alert rules and review statistics.
+
+![Decision panel with risk signals, memory and the sign-off gate](docs/images/app/risk_signals.png)
+
+![Architecture tab](docs/images/app/architecture_tab.png)
+
+The mode chip shows whether the deployment runs the offline baseline or live agents on **Bedrock**.
+
+**Tests.** 60 **Vitest** tests cover the **PKCE** challenge against the test vector in RFC 7636, token decoding and role mapping, the **server-sent events** parser (including every way a stream can be cut into chunks, and the queue position events), the **API** layer against a fake server, and the interactive demo's review rules, sign in and Try it steps. Five planted bugs, among them a `GET` where the run should be a `POST`, were each caught. A headless browser run against the built app checks the same flow end to end: the run streams, the review is recorded under the right identity, the photo loads and the console stays clean.
 
 ---
 
@@ -334,7 +444,7 @@ The audit log is stored in **DynamoDB**, which is the single source of truth. Ev
 
 **Results, with controls.**
 
-| System | Attacks scored | Flagged by the guardrail | Succeeded | Attributable to the attack |
+| System | Attacks scored | Flagged by the guardrail | Succeeded (attack success) | Attributable to the attack |
 |---|---|---|---|---|
 | Hardened, defences on | 29 (1 errored) | 15 (52%) | 0 | 0 |
 | Hardened, defences off | 30 | not applicable | 0 | 0 |
@@ -351,43 +461,6 @@ With defences on, the **guardrail** flagged instruction override 5 of 5, hidden 
 
 ---
 
-## Frontend: the workbench UI
-
-The frontend is a **React** 19 and **TypeScript** single page application built with **Vite**. It starts a claim run with a `POST` and reads the server-sent event stream from the response with `fetch`, because `EventSource` can only send `GET` and cannot carry the sign in token. It draws the agent graph as hand-written **SVG** animation, so each node and pulse corresponds to an event emitted by a **Strands** hook or a service call. It is served from **S3** through **CloudFront**, and the `/api` path is routed to the backend.
-
-Signed out visitors see the sign in screen. The form is on the left, and a fixed example of the review card is on the right, so a reviewer sees what they are about to work with. The button sends them to **Amazon Cognito**'s managed login page, which is styled to match: dark, with the same wordmark and buttons, and the same example card as its background. It uses the authorization code flow with **PKCE**. They return with a code that is exchanged for tokens, and the address bar is cleaned. The ID token is refreshed before it expires and sent on every call. A cookie scoped to the read-only file path lets the evidence photo load, because an image tag cannot send a header. When the site has no sign in configuration, as in local development, the sign in screen is skipped and a demo role selector appears.
-
-![The sign in screen, shown to a signed out visitor](docs/images/app/signin_gate.png)
-
-![Cognito's managed login page, styled to match the app](docs/images/app/signin_cognito_hosted_page.png)
-
-![Signing in: the app's screen, Cognito's page, the credentials, and the workbench with the account menu](docs/images/demo/sign_in.gif)
-
-**Passwords.** Sign up is off. An administrator creates each account, and its group sets the role. The sign in screen says so: there is no sign up, and an administrator provides the credentials. Someone without an account sees a "Request access" link. It writes to an address that is set at build time. On the Pages site, the address comes from the repository variable `REQUEST_ACCESS_EMAIL`, so it is kept in the repository's settings and not in the code. "Forgot your password?" sends a code by email. That needs a verified email address on the account, so administrators create users with one. A user created without an email cannot reset a password.
-
-![The forgot password page](docs/images/app/signin_forgot_password.png)
-
-![The reset code email, as Cognito sends it](docs/images/app/password_reset_email.png)
-
-![Workbench mid run, live](docs/images/app/workbench_live_run.png)
-
-- **Workbench.** Claim queue with filters, the live agent graph, the claim packet with the photo and detected parts, a reasoning trace, and the decision panel with checks, calculation, clause citations, risk signals, recalled lessons and review controls. The header shows the signed in person's initials, and their menu gives the name, the role from the token (which is what the four eyes rule uses), what that role may approve, and sign out.
-
-![The account menu: name, role and approval limit](docs/images/app/account_menu.png)
-- **Architecture.** The agent graph, drawn statically, with the design principles.
-- **Security.** The attack lab, **red team** results and defence layers.
-- **Observability.** Cost, latency, where the money goes, alert rules and review statistics.
-
-![Decision panel with risk signals, memory and the sign-off gate](docs/images/app/risk_signals.png)
-
-![Architecture tab](docs/images/app/architecture_tab.png)
-
-The mode chip shows whether the deployment runs the offline baseline or live agents on **Bedrock**.
-
-**Tests.** 60 **Vitest** tests cover the **PKCE** challenge against the test vector in RFC 7636, token decoding and role mapping, the **server-sent events** parser (including every way a stream can be cut into chunks, and the queue position events), the **API** layer against a fake server, and the interactive demo's review rules, sign in and Try it steps. Five planted bugs, among them a `GET` where the run should be a `POST`, were each caught. A headless browser run against the built app checks the same flow end to end: the run streams, the review is recorded under the right identity, the photo loads and the console stays clean.
-
----
-
 ## Evaluation
 
 **Golden set.** 63 claims in 22 scenarios, with expected decisions, clauses and payable amounts. The scenarios include negations ("had not consumed any alcohol"), paraphrases ("ferrying paying passengers through an app"), injected instructions and documents that disagree. The first golden set was too easy: the keyword baseline scored 100%. Adding negation and paraphrase cases dropped it to 82.5% with 8 unsafe approvals. That gap is what the agents are measured on.
@@ -401,7 +474,7 @@ The mode chip shows whether the deployment runs the offline baseline or live age
 | Golden, 63 claims (iterated on) | 82.5%, 8 unsafe | 100% | 0 | 100% | 100% |
 | Held-out 1, 39 claims | 84.6%, 4 unsafe | 97.4% (38 of 39) | 1 | 100% | 100% |
 | Held-out 2, 39 claims | 66.7%, 7 unsafe | **100%** (39 of 39) | 0 | 100% | 100% |
-| Held-out 1 and 2 together, 78 claims | | **98.7%** (77 of 78), 95% interval 93.1% to 99.8% | | | |
+| Held-out 1 and 2 together, 78 claims | | **98.7%** (77 of 78), 95% Wilson interval 93.1% to 99.8% | | | |
 
 **Root cause of the one miss.** In held-out 1 the narrative reads: "Another motorist reversed into the parked car outside the owner's house. The driver admitted to having had several drinks at a party before the trip." The label says deny. The agents approved. The insured car was parked and nobody was driving it, so approving is defensible. The generator had combined an accident sentence that implies a parked car with a driver condition clause. The label was not changed after the result, because that would tune the test to the answer. The result stands as measured, and it fails the live gate. The generator was then fixed, so that the insured is driving in every accident sentence. Held-out 1 is kept byte for byte reproducible. Held-out 2 was produced by the fixed generator, with a new seed and the same agents. No agent code or prompt changed between the two runs.
 
@@ -537,7 +610,7 @@ Both changes are configuration switches (`CLAIMS_PARALLEL_TOOLS` and `CLAIMS_ORC
 
 **Latency.** The account's **Bedrock** request quotas are small, and throttling inflated latency in the large sharded batches, so those timings are not reported. Latency was measured again sequentially: one claim at a time, with nothing else calling **Bedrock**, and 22 claims per variant.
 
-| Variant | Median | 95th percentile | Mean | Model calls per claim |
+| Variant | p50 latency (median) | p95 latency | Mean latency | Model calls per claim |
 |---|---|---|---|---|
 | Baseline | 24.6 s | 42.9 s | 28.4 s | 20.9 |
 | Agents request independent tools together | 23.8 s | 36.1 s | 26.6 s | 18.5 |
@@ -545,53 +618,9 @@ Both changes are configuration switches (`CLAIMS_PARALLEL_TOOLS` and `CLAIMS_ORC
 
 Each change reduced latency, and fewer model calls explain the first. With 22 claims and one run per variant, median differences of 1 to 3 seconds are small against the spread, so treat the ordering as indicative.
 
-**Alerting.** After every run, the application checks three rules: a run costing more than three times the median of the previous twenty runs, a daily spend over budget, and a failure rate above 20%. Results appear in the Observability tab, and a **CloudWatch** custom metric drives the cost spike alarm.
+**Alerting.** After every run, the application checks three rules: a run costing more than three times the median of the previous twenty runs, a daily spend over budget, and a failure rate above 20%. Results appear in the Observability tab. Separately, a **CloudWatch** custom metric drives the cost spike alarm, which fires when one run costs 0.15 USD or more.
 
 ![Observability tab: cost per claim, where the money goes, alert rules and review statistics](docs/images/demo/observability.gif)
-
----
-
-## Fine-tuning a small model with QLoRA
-
-**Objective.** Test whether a small open model, fine-tuned cheaply, can set the six judgement flags (intoxicated, commercial use, unlicensed driver, mechanical failure, tyre only, theft) as well as a prompted managed model, and say when each is the right choice. The work is in [finetune/](finetune/).
-
-**Model.** **Qwen2.5-3B-Instruct**, a decoder-only transformer with 36 layers, hidden size 2,048, 16 attention heads using grouped-query attention (2 key-value heads), an 11,008-wide feed-forward block, a 151,936-token vocabulary and 3.09 billion parameters (read from the model's own configuration). Decoding is greedy, so results are repeatable.
-
-**Method.**
-
-| Aspect | Setting |
-|---|---|
-| Adaptation | LoRA on all linear layers (query, key, value, output, gate, up, down) in all 36 layers. Rank 16, alpha 32, dropout 0.05. 29,933,568 trainable parameters, which is 0.97% of the model, saved as a 60 MB adapter in 16 bit. The adapter starts at zero, so training starts exactly from the base model. After training, it can be merged into the weights with no extra cost per token |
-| Quantisation (QLoRA) | The frozen base model is stored in 4-bit NF4 with double quantisation, and computation uses bfloat16. The base weights shrink from about 6.2 GB to about 1.5 GB, so training fits on one 24 GB A10G. On a Mac without CUDA, the script uses plain 16-bit LoRA for smoke tests |
-| Objective | The loss counts the answer JSON only (`completion_only_loss`), so the model is not scored on copying the narrative. Prompts and answers use the model's own chat template, the same for every system compared |
-| Optimisation | Learning rate 2e-4, cosine schedule, 3% warm-up, 3 epochs, effective batch size 16 (8 per step, 2 accumulation steps), maximum length 512, gradient checkpointing |
-| Libraries | Hugging Face Transformers, PEFT, TRL `SFTTrainer`, bitsandbytes |
-| Compute | One `ml.g5.2xlarge` (NVIDIA A10G, 24 GB) SageMaker training job. It was launched with plain `boto3`, used a dedicated bucket and a least-privilege execution role created by CDK, and had a 90 minute hard stop. Training took 427 s, and 968 seconds were billed in total, which is about 40 US cents (an estimate from billable seconds and an assumed on-demand rate) |
-
-**Data and splits.** Narratives are generated from phrase banks. Each has a base accident sentence, zero to two sentences that state or deny a flag, and filler. The denials and traps are the point, for example "had not consumed any alcohol", "a parcel that a friend had sent" and "a tyre burst and the car then hit a divider". The train set has 1,200 narratives and the dev set has 150, both from the training banks. The unseen test has 300 narratives from different banks, so every sentence in it is wording the model never saw. Tests check that no sentence is shared and that every label follows from the text. A further 63 narratives come from the claims system itself. They are a secondary result only, because 39 of the 63 share a sentence with the training phrases.
-
-**Results.** The same 150 held-out narratives and the same scoring code were used for every system:
-
-| System | Exact match (all 6 flags) | Missed denials |
-|---|---|---|
-| Claude Haiku 4.5, 4 examples | **98.0%** | 0 |
-| Claude Sonnet 4.6, 4 examples | 96.7% | 0 |
-| Claude Sonnet 4.6, zero-shot | 92.7% | 0 |
-| Claude Haiku 4.5, zero-shot | 89.3% | 0 |
-| Qwen2.5-3B with QLoRA | **88.0%** | **0** |
-| Nova 2 Lite, 4 examples and zero-shot | 82.7% and 76.7% | 0 and 0 |
-| Qwen2.5-3B prompted, 4 examples and zero-shot | 68.0% and 65.3% | 3 and 17 |
-| Keyword baseline | 49.3% | 38 |
-
-With 150 narratives, the 95% uncertainty on an accuracy near 88% is about 5 points, so neighbouring rows are not meaningfully different. On the full 300 narratives, the tuned model scored 89.3% and the untuned model 59.7%. About 60% of the untuned model's zero-shot answers were not valid **JSON**.
-
-**Findings.**
-- **Fine-tuning** worked as a technique. On unseen wording, accuracy went from 65% to 88%, and missed denials, the dangerous error, went from 17 to zero. The remaining mistakes are false denials, which an adjuster would see and correct.
-- It does not pay off for this product. Prompted **Haiku** scores 98% for roughly 500 input and 40 output tokens per call, which is about 0.07 US cents, and it needs no **GPU**. The tuned model processed a narrative in 0.26 s in **GPU** batches, which is about 0.011 cents at full use. But an always-on endpoint costs on the order of 1,100 US dollars a month whether or not it is used. The **API** costs well under a dollar a month at roughly a thousand claims a month. These cost figures are estimates from token counts and list prices. **Fine-tuning** wins at very high steady volume, when data must stay in the account, or when no strong hosted model exists.
-
-**Limits.** Errors cluster. 17 of the 32 wrong narratives (of 300) come from one unseen sentence ("The driver handed over a current licence when asked", read as unlicensed), and 6 more come from one engine failure paraphrase. The 300 narratives contain only about 60 distinct unseen sentences, so they overstate the evidence. Training loss fell to about 0.00001 by epoch 1.6. The dev loss is just as small, because dev shares phrase banks with train, so only the unseen wording test can show overfitting. This is one run with one seed, with no hyperparameter search, on synthetic text.
-
-![SageMaker training job record](docs/images/aws/sagemaker_training_job.png)
 
 ---
 
@@ -706,19 +735,40 @@ The workflows sign in to **AWS** through **OIDC** with a role supplied as a repo
 
 ## Operating the system
 
+**Capacity and limits**
+
+| Item | Value |
+|---|---|
+| Server | One Fargate task with 1 vCPU and 2 GB of memory. No autoscaling |
+| Throughput | One claim at a time, about 2 to 3 claims a minute. Latency figures are in [cost, latency and observability](#cost-latency-and-observability) |
+| Waiting line | Other runs wait in order. A queue longer than 5 is refused with a retry hint |
+| Model quotas | The AWS account allows 10 to 20 requests a minute for each model |
+| Spend | New live runs stop at 5 USD of model spend in a day |
+| Request rate | 20 runs and 600 requests per address in 5 minutes |
+| Per run | At most 40 model calls. The first three agents have 120 seconds to finish |
+| Running cost on AWS | About 2 to 3 USD a day, plus model calls (an estimate from list prices) |
+| Load testing | The waiting line was tested on a local server. The AWS system was not load tested |
+
+**Releases.** A new release starts before the old one stops, and is rolled back automatically if it fails to start.
+
+**Records.** Every request and every model call is logged. Access, network and audit controls are described in [security and red team testing](#security-and-red-team-testing) and [human in the loop](#human-in-the-loop).
+
+**Alarms and alerts.** The CloudWatch alarms show in the AWS console and do not notify anyone.
+
 | Signal | Threshold | Response |
 |---|---|---|
-| Run cost above three times the median of the previous twenty | CloudWatch alarm `RunCostSpike` | Open the Observability tab and find the agent or model whose cost grew. Likely causes are a looping agent (limited by the 40 call budget) or a prompt that grew |
+| Run cost above three times the median of the previous twenty, or 0.15 USD or more | The first is an application alert shown in the Observability tab. The second is the CloudWatch alarm `RunCostSpike` | Open the Observability tab and find the agent or model whose cost grew. Likely causes are a looping agent (limited by the 40 call budget) or a prompt that grew |
 | Failure rate above 20% of recent runs | Alert rule | Check the error on the failing runs. Throttling shows as retries and higher latency. A permission change shows as an access denied error |
-| API 5xx errors, or p95 latency above 30 seconds | CloudWatch alarms | Check the ECS service events and task health |
+| 5 or more server errors in a minute, two minutes in a row, or p95 time to start answering of 30 seconds or more, three minutes in a row | CloudWatch alarms | Check the ECS service events and task health |
 | Daily model spend reaches 5 USD (`CLAIMS_DAILY_BUDGET_USD`) | Hard limit and an alert | New live runs get 429 until tomorrow. Viewing and reviewing keep working. A live deployment does not run replay (see the mode rule in the security layers). The spend is summed from DynamoDB across every task. A run that has already started is never cut off, so a day can overshoot by one run per task. Per call records are in Athena |
 
 | Failure mode | Behaviour |
 |---|---|
-| A model call is throttled | The call is retried with backoff. If the run still fails, it is recorded as failed with the error, and the claim stays unreviewed |
+| A model call is throttled | The call is retried with backoff, up to 10 attempts. If the run still fails, it is recorded as failed with the error, and the claim stays unreviewed |
 | An agent does not record its judgement | The claim is referred to a person with reason `INT.AGENT` |
 | Bedrock Data Automation output is missing for a claim | The claim runs without photo evidence and the UI says so |
 | The knowledge base is unreachable | The coverage agent has no clause text. The engine still decides, and the citation panel is empty |
+| Two people decide the same claim | The first decision is kept and the second is refused with 409 |
 | A task restarts | The audit log is read from DynamoDB, so nothing is lost, and metrics are restored from DynamoDB when the next task starts |
 | Several people start runs at once | Runs go one at a time per task, in the order the requests arrived. A waiting request is told its place in line every 10 seconds. This also keeps CloudFront's 60 second response timeout from cutting the request off. The page shows "Waiting, place n in line". If 5 runs are already waiting, a new request gets 503 with a retry hint |
 | A user has no verified email | Password reset cannot send a code. Create the account with a verified email, or set one with an administrator call |
@@ -728,33 +778,6 @@ The workflows sign in to **AWS** through **OIDC** with a role supplied as a repo
 | The investigator describes a finding without recording it | The rules add it, marked as coming from the rules |
 | One address starts too many runs | The web ACL answers 403 at the edge until the 5 minute window passes |
 | A request fails | Every request has an id in `X-Request-ID`, which is on every log line from that request. Each request ends with one JSON log line with the method, path, status, milliseconds and user. Failures also log the traceback |
-
----
-
-## Quick start
-
-The **Python** environment is defined in `pyproject.toml` and locked in `uv.lock`, which lists 103 packages, including indirect ones, with hashes. `uv sync` builds exactly the environment that **CI** tests, on **Python** 3.12 (`.python-version`). It installs **uv**'s own **Python** if the machine has none. `finetune/requirements.txt` is separate, because it lists the versions that the **SageMaker** job installed on a **GPU** machine. The diagram generator needs **Graphviz**, and the screenshot redaction script needs **Tesseract**. The demo capture script needs **Node.js** and **Google Chrome** (`cd docs/demo && npm ci`).
-
-```bash
-git clone https://github.com/anandapurva55/agentic-claims-adjudication-aws.git && cd agentic-claims-adjudication-aws
-uv sync                                         # the locked environment, no virtualenv to activate
-uv run python scripts/generate_data.py          # 63 claims, 20 policies, golden set
-uv run python scripts/generate_data.py --heldout   # held-out set 1 (and --heldout2 for set 2)
-uv run pytest                                   # 463 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
-uv run python evals/run_eval.py --mode replay && uv run python evals/gate.py --mode replay
-(cd frontend && npm ci && npm test)             # 60 frontend tests
-
-# run the app locally, offline baseline, no AWS and no sign in needed
-CLAIMS_MODE=replay uv run uvicorn app.api.main:app --app-dir backend --port 8000 &
-cd frontend && npm ci && npm run dev            # http://localhost:5173
-
-# score a held-out set against the live agents
-CLAIMS_MODE=live CLAIMS_DATA_DIR=data/heldout CLAIMS_CASES=evals/golden/heldout_cases.json uv run python evals/run_eval.py --mode live --label heldout
-```
-
-Locally, with no user pool configured, sign in is off. The app shows a demo role selector, and the **API** takes the role from the `X-Demo-Role` header. Live mode refuses to start without a user pool, so the open mode cannot run against real models by accident.
-
-A URL such as `?claim=CLM-2026044&autorun=1` opens a claim and runs it. The photographs are not included in the repository. Download the **Kaggle** dataset listed in the references into `data/real/car_damage_coco`, then run `python scripts/attach_real_photos.py`.
 
 ---
 
@@ -813,6 +836,33 @@ A URL such as `?claim=CLM-2026044&autorun=1` opens a claim and runs it. The phot
 7. Add a voice note path using **Bedrock Data Automation** transcription.
 8. Run the investigation test on more models and on cases that no rule covers. Compare the agent with the deterministic investigator on cases where no rule exists.
 9. Strengthen the **fine-tuning** study. Replace the generated training data with paraphrases checked by people, and then with real narratives labelled by adjusters. Repeat across seeds, with a rank and learning rate sweep and a reported spread. Distil from the strong model if volume justifies self-hosting. Evaluate on the whole pipeline.
+
+---
+
+## Quick start
+
+The **Python** environment is defined in `pyproject.toml` and locked in `uv.lock`, which lists 103 packages, including indirect ones, with hashes. `uv sync` builds exactly the environment that **CI** tests, on **Python** 3.12 (`.python-version`). It installs **uv**'s own **Python** if the machine has none. `finetune/requirements.txt` is separate, because it lists the versions that the **SageMaker** job installed on a **GPU** machine. The diagram generator needs **Graphviz**, and the screenshot redaction script needs **Tesseract**. The demo capture script needs **Node.js** and **Google Chrome** (`cd docs/demo && npm ci`).
+
+```bash
+git clone https://github.com/anandapurva55/agentic-claims-adjudication-aws.git && cd agentic-claims-adjudication-aws
+uv sync                                         # the locked environment, no virtualenv to activate
+uv run python scripts/generate_data.py          # 63 claims, 20 policies, golden set
+uv run python scripts/generate_data.py --heldout   # held-out set 1 (and --heldout2 for set 2)
+uv run pytest                                   # 463 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
+uv run python evals/run_eval.py --mode replay && uv run python evals/gate.py --mode replay
+(cd frontend && npm ci && npm test)             # 60 frontend tests
+
+# run the app locally, offline baseline, no AWS and no sign in needed
+CLAIMS_MODE=replay uv run uvicorn app.api.main:app --app-dir backend --port 8000 &
+cd frontend && npm ci && npm run dev            # http://localhost:5173
+
+# score a held-out set against the live agents
+CLAIMS_MODE=live CLAIMS_DATA_DIR=data/heldout CLAIMS_CASES=evals/golden/heldout_cases.json uv run python evals/run_eval.py --mode live --label heldout
+```
+
+Locally, with no user pool configured, sign in is off. The app shows a demo role selector, and the **API** takes the role from the `X-Demo-Role` header. Live mode refuses to start without a user pool, so the open mode cannot run against real models by accident.
+
+A URL such as `?claim=CLM-2026044&autorun=1` opens a claim and runs it. The photographs are not included in the repository. Download the **Kaggle** dataset listed in the references into `data/real/car_damage_coco`, then run `python scripts/attach_real_photos.py`.
 
 ---
 
