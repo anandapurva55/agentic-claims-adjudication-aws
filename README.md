@@ -39,8 +39,8 @@ Four agents, orchestrated with **Strands Agents**, run on Claude and Amazon Nova
 
 We built the whole system on **Amazon Web Services (AWS)**. Key design decisions:
 
-- **Rules make the recommendation, not the AI,** so every result can be traced.
-- **A person approves every claim** and stays accountable for it.
+- **Rules make the recommendation, not the AI,** because payments must be exact, the same facts must give the same result, and every step must be traceable.
+- **A person approves every claim,** because a wrong approval or denial has real consequences and someone must be accountable.
 - **Model choice by evidence.** A prompted managed model still scored higher (98%) and costs less to run at this volume, so it stays in the live system.
 
 **See it in action:** [interactive demo](https://anandapurva55.github.io/agentic-claims-adjudication-aws/) (AI agents are switched off there to save cost).
