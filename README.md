@@ -20,11 +20,37 @@
 ![FastAPI](docs/images/badges/fastapi.svg)
 ![uv](docs/images/badges/uv.svg)
 
+## Executive summary
+
+When a car is damaged, a claims adjuster at the insurance company (the person who checks the claim) decides what to pay. That means going through the claim form, repair estimate, photo and policy wording, and a wrong call hurts either the insurer or the customer.
+
+This project helps the adjuster do that. AI agents read the claim and check it against the policy, rules recommend approve, deny or refer along with the amount, and the adjuster makes the final call.
+
+Four agents, orchestrated with **Strands Agents**, run on Claude and Amazon Nova models through **Amazon Bedrock**. Each has a defined role and only the tools it needs, with record and policy lookups through the **Model Context Protocol (MCP)** and policy clauses retrieved by **RAG**. **Amazon Bedrock AgentCore Memory** lets the agents recall lessons from adjusters' past corrections. We refined the prompts on 63 sample claims, then tested the system on 78 new ones.
+
+**Results**
+
+- **Accuracy:** **98.7%**, with the right recommendation on 77 of the 78 new claims.
+- **Latency:** **25 seconds** for a typical claim (p50) and **43 seconds** at p95.
+- **Cost:** about **5 US cents** of AI usage per claim.
+- **Security and resilience:** none of our **29 attacks** succeeded, including instructions hidden in a claim to force an approval.
+- **Fine-tuning:** **QLoRA** fine-tuning of an open model (Qwen2.5-3B) on **Amazon SageMaker** raised accuracy on unseen wording from **65% to 88%** and cut missed claim denials from **17 to zero**, for about 40 US cents of training.
+- **Agents or one AI call:** when all the facts are in the claim itself, a single call was just as accurate at about one fiftieth of the cost. Agents pay off mainly when facts must be looked up, such as past claims or a garage's history.
+
+We built the whole system on **Amazon Web Services (AWS)**. Key design decisions:
+
+- **Rules make the recommendation, not the AI,** so every result can be traced.
+- **A person approves every claim** and stays accountable for it.
+- **Model choice by evidence.** A prompted managed model still scored higher (98%) and costs less to run at this volume, so it stays in the live system.
+
+**See it in action:** [interactive demo](https://anandapurva55.github.io/agentic-claims-adjudication-aws/) (AI agents are switched off there to save cost).
+
+---
+
 ## Contents
 
 | Section | What it covers |
 |---|---|
-| [Executive summary](#executive-summary) | The problem, the solution and the main results |
 | [Try it](#try-it) | An interactive demo in the browser, with no server and no cost |
 | [Results at a glance](#results-at-a-glance) | A live run, and the headline measurements |
 | [Problem and scope](#problem-and-scope) | The problem, the user, and what is in and out of scope |
@@ -50,33 +76,6 @@
 | [Quick start](#quick-start) | Run it locally |
 | [Repository layout](#repository-layout) | Where things live |
 | [Data sources and references](#data-sources-and-references) | Datasets, policy wordings and papers |
-
----
-
-## Executive summary
-
-When a car is damaged, a claims adjuster at the insurance company (the person who checks the claim) decides what to pay. That means going through the claim form, repair estimate, photo and policy wording, and a wrong call hurts either the insurer or the customer.
-
-This project helps the adjuster do that. AI agents read the claim and check it against the policy, rules recommend approve, deny or refer along with the amount, and the adjuster makes the final call.
-
-Four agents, orchestrated with **Strands Agents**, run on Claude and Amazon Nova models through **Amazon Bedrock**. Each has a defined role and only the tools it needs, with record and policy lookups through the **Model Context Protocol (MCP)** and policy clauses retrieved by **RAG**. **Amazon Bedrock AgentCore Memory** lets the agents recall lessons from adjusters' past corrections. We refined the prompts on 63 sample claims, then tested the system on 78 new ones.
-
-**Results**
-
-- **Accuracy:** **98.7%**, with the right recommendation on 77 of the 78 new claims.
-- **Latency:** **25 seconds** for a typical claim (p50) and **43 seconds** at p95.
-- **Cost:** about **5 US cents** of AI usage per claim.
-- **Security and resilience:** none of our **29 attacks** succeeded, including instructions hidden in a claim to force an approval.
-- **Fine-tuning:** **QLoRA** fine-tuning of an open model (Qwen2.5-3B) on **Amazon SageMaker** raised accuracy on unseen wording from **65% to 88%** and cut missed claim denials from **17 to zero**, for about 40 US cents of training.
-- **Agents or one AI call:** when all the facts are in the claim itself, a single call was just as accurate at about one fiftieth of the cost. Agents pay off mainly when facts must be looked up, such as past claims or a garage's history.
-
-We built the whole system on **Amazon Web Services (AWS)**. Key design decisions:
-
-- **Rules make the recommendation, not the AI,** so every result can be traced.
-- **A person approves every claim** and stays accountable for it.
-- **Model choice by evidence.** A prompted managed model still scored higher (98%) and costs less to run at this volume, so it stays in the live system.
-
-**See it in action:** [interactive demo](https://anandapurva55.github.io/agentic-claims-adjudication-aws/) (AI agents are switched off there to save cost).
 
 ---
 
