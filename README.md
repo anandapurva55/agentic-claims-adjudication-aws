@@ -74,7 +74,7 @@ We built the whole system on **Amazon Web Services (AWS)**. Key design decisions
 | [Limitations](#limitations) | Open gaps and how to close them |
 | [Next steps](#next-steps) | Planned improvements across retrieval, ingestion, identity and the fine-tuning study |
 | [Quick start](#quick-start) | Run it locally |
-| [Repository layout](#repository-layout) | Where things live |
+| [Repository structure](#repository-structure) | Where things live |
 | [Data sources and references](#data-sources-and-references) | Datasets, policy wordings and papers |
 
 ---
@@ -865,23 +865,9 @@ A URL such as `?claim=CLM-2026044&autorun=1` opens a claim and runs it. The phot
 
 ---
 
-## Repository layout
+## Repository structure
 
-```
-agentic-claims-adjudication-aws/
-  backend/            FastAPI service, token checks (auth.py), Strands agent graph, rules engine, MCP servers, tools, tests
-  frontend/           React and TypeScript workbench
-  infra/              AWS CDK app: ClaimsAdjudicationData and ClaimsAdjudicationApp stacks
-  evals/              golden and held-out cases, hand-calculated oracle claims, scorer, quality gate, retrieval and photo
-                      evaluations, the free-form benchmark (freeform/), the investigation test (investigation/), reports
-  redteam/            30 attacks, the harness, the naive control, reports
-  finetune/           QLoRA data, training, SageMaker launcher, baselines
-  scripts/            data generator, photo attachment, Bedrock Data Automation batch job, DynamoDB and memory
-                      seeding, QuickSight setup, deployment verification, price check, screenshot redaction
-  docs/               diagram generator, demo capture scripts, images, verification results
-  .github/            workflows (CI, CodeQL, live eval, deploy) and the Dependabot configuration
-  pyproject.toml      dependencies and tool settings; uv.lock pins every package; .python-version is 3.12
-```
+![Repository structure: backend/ with the FastAPI service, Strands agents, MCP servers and rules engine; frontend/ with the React workbench and the interactive demo; infra/ with the two AWS CDK stacks; then data, evaluation, red team, fine-tuning, scripts, docs, CI and project files](docs/images/repo-structure.svg)
 
 ---
 
