@@ -291,8 +291,8 @@ Policy wording is retrieved at run time and cited. It is not placed in the promp
 | Chunking | Fixed size with 20% overlap. 150, 300 and 800 tokens compared. Cards are ingested as separate documents at 500 tokens | Clauses are short and cross-referenced, so chunk boundaries decide whether an exclusion and its condition stay together |
 | Metadata | A sidecar file per card carries `clause_id` and `origin`, and it is returned with every hit | The agent cites `SEC1.EXCL.1c`, not a page number |
 | Embeddings | Amazon Titan Text Embeddings V2, 1,024 dimensions, float | One model for chunks and queries |
-| Index | Amazon S3 Vectors, one index per knowledge base | No standing hourly cost for a corpus this small |
-| Retrieval | Approximate nearest neighbour, top 3 by default, exposed to agents as the MCP tool `search_policy_wording` | The agent can request more |
+| Index | Amazon S3 Vectors, one index per knowledge base, cosine distance | No standing hourly cost for a corpus this small. Cosine compares the direction of two embeddings, not their length, which is the standard measure for text and matches how Titan's normalised vectors are built |
+| Retrieval | Approximate nearest neighbour (ANN) search, top 3 by default, exposed to agents as the MCP tool `search_policy_wording` | ANN finds the closest vectors without comparing the question against every stored one, so search stays fast as the corpus grows. It is the method S3 Vectors provides. Top 3 is the operating point measured in the evaluation, and the agent can request up to 5 |
 | Grounding | The coverage agent reasons over the returned text and cites clause identifiers | The rules engine decides, so retrieval is not on the payout path |
 
 **Evaluation.** 48 questions, each tied to the clause that answers it and phrased the way an adjuster or customer would ask, not in the policy's words. A question counts as a hit if its clause is in the top k results. Each question has one correct clause, so Recall@k here is the same as Hit@k. MRR@5 (mean reciprocal rank) is higher when the correct clause ranks nearer the top. Four configurations were compared on the same questions:
