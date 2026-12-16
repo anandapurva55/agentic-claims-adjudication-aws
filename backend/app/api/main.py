@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import Counter
 from pathlib import Path
@@ -13,12 +14,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import auth, memory
+from app import alerts, auth, memory
 from app.config import settings
 from app.observability import RequestLogMiddleware, configure_logging
 from app.runner import run_claim
 from app.services import data, guardrail, stores
 from app.topology import topology
+
+log = logging.getLogger("adjudication.review")
 
 # Every route needs a signed-in caller except the health check (see app/auth.py).
 app = FastAPI(title="Claims Adjudication API", version="1.0.0", dependencies=[Depends(auth.authenticate)])
@@ -221,7 +224,12 @@ def review(claim_id: str, body: Review, who: auth.Identity = Depends(auth.authen
                "deny": "Denial confirmed. Letter queued for the policy holder.",
                "refer": "Referred to a senior adjuster.", "escalated": "Escalated to a senior adjuster."}[final]
     stores.audit(claim_id, "system", "outcome", {"final": final, "message": outcome})
-    return {**row, "final": final, "outcome": outcome, "lesson_stored": lesson_stored}
+    try:  # the decision is already recorded, so a failure to evaluate the alert must not turn it into an error
+        fired = alerts.evaluate_reviews(claim_id)
+    except Exception:
+        log.warning("evaluating the override alert failed", exc_info=True)
+        fired = []
+    return {**row, "final": final, "outcome": outcome, "lesson_stored": lesson_stored, "alerts": fired}
 
 
 @app.get("/api/review-stats")

@@ -96,3 +96,29 @@ def test_publishing_metrics_is_skipped_offline_sent_live_and_a_failure_is_logged
     monkeypatch.setattr(boto3, "client", broken)
     alerts.publish(run)  # must not raise
     assert "publishing run metrics to CloudWatch failed" in caplog.text
+
+
+def _reviews(actions: list[str]) -> None:
+    """Human reviews written straight to the audit log, one claim each, oldest first."""
+    for i, action in enumerate(actions):
+        stores.audit(f"CLM-R{i:03d}", "adjuster:tester", "human_review", {"action": action})
+
+
+def test_override_alert_waits_for_twenty_reviews():
+    _reviews(["override"] * 19)
+    assert alerts.evaluate_reviews("CLM-R018") == [], "with fewer than 20 reviews one override swings the rate, so nothing fires"
+
+
+def test_override_alert_fires_above_a_quarter_of_the_last_twenty_and_names_the_claims():
+    _reviews(["accept"] * 15 + ["override"] * 5)
+    assert alerts.evaluate_reviews("CLM-R019") == [], "5 of 20 is exactly the limit, not above it"
+    stores.audit("CLM-R020", "adjuster:tester", "human_review", {"action": "override"})
+    fired = alerts.evaluate_reviews("CLM-R020")
+    assert [a["rule"] for a in fired] == ["override_spike"]
+    assert "6 of the last 20" in fired[0]["detail"] and "CLM-R020" in fired[0]["detail"] and "CLM-R014" not in fired[0]["detail"]
+    assert client.get("/api/metrics").json()["alerts"][0]["rule"] == "override_spike"
+
+
+def test_override_alert_looks_only_at_the_latest_twenty_and_ignores_escalations():
+    _reviews(["override"] * 10 + ["accept"] * 20 + ["escalate"] * 10)
+    assert alerts.evaluate_reviews("CLM-R039") == [], "old overrides fall out of the window, and escalations are not disagreements"

@@ -3,6 +3,9 @@
   cost_spike    a run costs more than 3 times the median of the previous 20 live runs (needs at least 10 to compare)
   daily_budget  the day's model spend passed the budget
   failure_rate  more than 20 percent of the last 20 runs failed
+
+and one more, evaluated after every human review:
+  override_spike  more than 25 percent of the last 20 accepted or overridden reviews were overrides
 """
 from __future__ import annotations
 
@@ -15,6 +18,8 @@ from app.services import stores
 log = logging.getLogger("adjudication.alerts")
 
 SPIKE_FACTOR = 3.0
+OVERRIDE_WINDOW = 20  # with fewer reviews, one override swings the rate too far to mean anything, so the rule waits
+OVERRIDE_LIMIT = 0.25  # the held-out error rate is about 1%, so more than 5 overrides in 20 is far outside normal disagreement
 
 
 def evaluate(run: dict) -> list[dict]:
@@ -33,6 +38,22 @@ def evaluate(run: dict) -> list[dict]:
     for a in fired:
         stores.record_alert({"claim_id": run.get("claim_id"), **a})
     return fired
+
+
+def evaluate_reviews(claim_id: str) -> list[dict]:
+    """After a human review: alert when people overrule the AI unusually often. A rise points to a change in a model, a prompt, the rules or the
+    claims coming in, or to a lesson in memory that shifted decisions. Escalations are left out, because they pass a claim on without disagreeing."""
+    decided = [(cid, r["detail"]["action"]) for cid, r in stores.reviews().items() if r["detail"].get("action") in ("accept", "override")]
+    window = decided[-OVERRIDE_WINDOW:]
+    if len(window) < OVERRIDE_WINDOW:
+        return []
+    overridden = [cid for cid, action in window if action == "override"]
+    if len(overridden) / len(window) <= OVERRIDE_LIMIT:
+        return []
+    alert = {"rule": "override_spike", "detail": f"{len(overridden)} of the last {len(window)} reviews overrode the AI, above the "
+                                                 f"{OVERRIDE_LIMIT:.0%} limit. Overridden claims: {', '.join(overridden)}."}
+    stores.record_alert({"claim_id": claim_id, **alert})
+    return [alert]
 
 
 def publish(run: dict) -> None:
