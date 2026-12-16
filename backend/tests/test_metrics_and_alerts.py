@@ -104,9 +104,21 @@ def _reviews(actions: list[str]) -> None:
         stores.audit(f"CLM-R{i:03d}", "adjuster:tester", "human_review", {"action": action})
 
 
-def test_override_alert_waits_for_twenty_reviews():
-    _reviews(["override"] * 19)
-    assert alerts.evaluate_reviews("CLM-R018") == [], "with fewer than 20 reviews one override swings the rate, so nothing fires"
+def test_before_twenty_reviews_two_overrides_stay_quiet():
+    _reviews(["accept"] * 10 + ["override"] * 2)
+    assert alerts.evaluate_reviews("CLM-R011") == [], "with fewer than 20 reviews a rate means little, and 2 overrides is below the warning"
+
+
+def test_before_twenty_reviews_three_overrides_warn_without_the_spike_alert():
+    _reviews(["override", "accept", "accept", "override", "accept", "override"])
+    fired = alerts.evaluate_reviews("CLM-R005")
+    assert [a["rule"] for a in fired] == ["override_warning"], "3 of 6 is a warning, never the spike alert, which needs 20 reviews"
+    assert "3 of the first 6" in fired[0]["detail"] and all(c in fired[0]["detail"] for c in ("CLM-R000", "CLM-R003", "CLM-R005"))
+
+
+def test_from_twenty_reviews_the_spike_rule_replaces_the_warning():
+    _reviews(["override"] * 3 + ["accept"] * 17)
+    assert alerts.evaluate_reviews("CLM-R019") == [], "3 of 20 is under the spike limit, and the warning no longer applies"
 
 
 def test_override_alert_fires_above_a_quarter_of_the_last_twenty_and_names_the_claims():

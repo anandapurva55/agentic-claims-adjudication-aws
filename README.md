@@ -115,7 +115,7 @@ The demo data is saved from the real backend when the site is built. A small fet
 | End to end latency per claim: p50, p95 and mean | Baseline (deployed): p50 24.6 s, p95 42.9 s, mean 28.4 s. Optimised: p50 21.5 s, p95 33.1 s, mean 24.2 s | 22 claims, one at a time |
 | AI model calls per claim | 20.9 at the baseline, 18.5 optimised | 22 claims |
 | Throughput of one server | About 2 to 3 claims a minute, not load tested on AWS | |
-| Automated tests | 530 (470 Python, 60 frontend) | |
+| Automated tests | 532 (472 Python, 60 frontend) | |
 
 A single model call followed by the same rules engine matched or beat the agent team on every accuracy benchmark, at about one fiftieth of the cost. So the case for the agents does not rest on accuracy. It rests on what they add when the facts live in records. [Agents compared with a single call](#agents-compared-with-a-single-call) sets out the evidence, including where the agents lose.
 
@@ -411,7 +411,7 @@ The AI recommends and a person decides. The **API** enforces this, so it cannot 
 | Attributable | Each record holds who decided, their role, the AI recommendation and clauses, the final decision and the outcome. The AI's record also holds what produced it: the six flags, the model that answered for each agent, the advisory signals by kind and source, and a digest of the rules version, so a decision can be traced to the logic and models behind it. The name and role come from the sign in token and never from the request body, so a caller cannot promote themselves by editing the JSON |
 | Never a dead end | Every referral names the next action: a senior adjuster, resubmitted documents when form and estimate disagree, a delay investigation, a police report for theft |
 | Disagreement becomes data | An override is saved as a candidate evaluation case and as a lesson in long term memory |
-| Disagreement is watched | After every review, an `override_spike` alert fires when more than 25% of the last 20 accepted or overridden reviews were overrides, and names those claims. It waits for 20 reviews, because with fewer a single override swings the rate. Escalations are not counted, because they pass a claim on without disagreeing |
+| Disagreement is watched | After every review, an `override_spike` alert fires when more than 25% of the last 20 accepted or overridden reviews were overrides, and names those claims. It waits for 20 reviews, because with fewer a single override swings the rate. Before then, an `override_warning` fires once 3 or more of those reviews are overrides, so an early problem still gets a look. Escalations are not counted, because they pass a claim on without disagreeing |
 
 The audit log is stored in **DynamoDB**, which is the single source of truth. Every task reads it directly, so scaling out cannot split it. Listing the claims takes one read of the log, not one read per claim.
 
@@ -618,7 +618,7 @@ Both changes are configuration switches (`CLAIMS_PARALLEL_TOOLS` and `CLAIMS_ORC
 
 Each change reduced latency, and fewer model calls explain the first. With 22 claims and one run per variant, median differences of 1 to 3 seconds are small against the spread, so treat the ordering as indicative.
 
-**Alerting.** After every run, the application checks three rules: a run costing more than three times the median of the previous twenty runs, a daily spend over budget, and a failure rate above 20%. After every human review, it checks a fourth: overrides above 25% of the last 20 accepted or overridden reviews. Results appear in the Observability tab. Separately, a **CloudWatch** custom metric drives the cost spike alarm, which fires when one run costs 0.15 USD or more.
+**Alerting.** After every run, the application checks three rules: a run costing more than three times the median of the previous twenty runs, a daily spend over budget, and a failure rate above 20%. After every human review, it checks overrides: above 25% of the last 20 accepted or overridden reviews, or, before there are 20, 3 or more overrides as an early warning. Results appear in the Observability tab. Separately, a **CloudWatch** custom metric drives the cost spike alarm, which fires when one run costs 0.15 USD or more.
 
 ![Observability tab: cost per claim, where the money goes, alert rules and review statistics](docs/images/demo/observability.gif)
 
@@ -758,7 +758,7 @@ The workflows sign in to **AWS** through **OIDC** with a role supplied as a repo
 | Signal | Threshold | Response |
 |---|---|---|
 | Run cost above three times the median of the previous twenty, or 0.15 USD or more | The first is an application alert shown in the Observability tab. The second is the CloudWatch alarm `RunCostSpike` | Open the Observability tab and find the agent or model whose cost grew. Likely causes are a looping agent (limited by the 40 call budget) or a prompt that grew |
-| Overrides above 25% of the last 20 accepted or overridden reviews | Alert rule, checked after each review | Compare the AI records of the overridden claims: a new rules version or model, a shared flag, or a recent lesson in memory. Rerun the held-out sets before changing anything |
+| Overrides above 25% of the last 20 accepted or overridden reviews, or 3 or more before there are 20 | Alert rule and early warning, checked after each review | Compare the AI records of the overridden claims: a new rules version or model, a shared flag, or a recent lesson in memory. Rerun the held-out sets before changing anything |
 | Failure rate above 20% of recent runs | Alert rule | Check the error on the failing runs. Throttling shows as retries and higher latency. A permission change shows as an access denied error |
 | 5 or more server errors in a minute, two minutes in a row, or p95 time to start answering of 30 seconds or more, three minutes in a row | CloudWatch alarms | Check the ECS service events and task health |
 | Daily model spend reaches 5 USD (`CLAIMS_DAILY_BUDGET_USD`) | Hard limit and an alert | New live runs get 429 until tomorrow. Viewing and reviewing keep working. A live deployment does not run replay (see the mode rule in the security layers). The spend is summed from DynamoDB across every task. A run that has already started is never cut off, so a day can overshoot by one run per task. Per call records are in Athena |
@@ -849,7 +849,7 @@ git clone https://github.com/anandapurva55/agentic-claims-adjudication-aws.git &
 uv sync                                         # the locked environment, no virtualenv to activate
 uv run python scripts/generate_data.py          # 63 claims, 20 policies, golden set
 uv run python scripts/generate_data.py --heldout   # held-out set 1 (and --heldout2 for set 2)
-uv run pytest                                   # 470 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
+uv run pytest                                   # 472 tests, no AWS needed (the 24 infrastructure tests need Node.js and a built frontend)
 uv run python evals/run_eval.py --mode replay && uv run python evals/gate.py --mode replay
 (cd frontend && npm ci && npm test)             # 60 frontend tests
 
