@@ -68,11 +68,10 @@ async def _ingest(s: RunState, speed: float, override: str | None = None, defenc
     events.edge("guardrail", "intake", "sanitised text")
 
 
-def _decision_record(s: RunState, mode: str) -> dict:
+def _decision_record(s: RunState, d: Decision, mode: str) -> dict:
     """What the audit log keeps for an AI recommendation: the outcome, and what produced it. The six flags are the model's judgement, the models are
     the ones that actually answered for each agent (none in replay), and the rules version names the decision logic. The signals are kept by kind,
     severity and source, without their free text."""
-    d = s.decision
     return {"decision": d.decision, "payable": d.payable, "clauses": d.clauses, "mode": mode, "run_id": s.run_id,
             "flags": dict(s.flags), "models": {c["agent"]: c["model"] for c in s.calls}, "rules_version": rules_version(),
             "signals": [{"kind": g.get("kind"), "severity": g.get("severity"), "source": g.get("source", "agent")} for g in s.signals]}
@@ -287,7 +286,7 @@ async def run_claim(claim_id: str, mode: str | None = None, speed: float | None 
             events.edge("adjudicator", "ddb", "audit record")
             if s.decision is None:  # every path sets one: a missing decision is a bug, never an approval
                 raise RuntimeError("the run finished without a decision")
-            stores.audit(claim_id, "ai", "decision", _decision_record(s, mode))
+            stores.audit(claim_id, "ai", "decision", _decision_record(s, s.decision, mode))
             events.edge("adjudicator", "human", "for review")
             events.node("human", "waiting", "awaiting adjuster")
             ms = round((time.perf_counter() - t0) * 1000)
