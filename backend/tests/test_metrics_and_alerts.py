@@ -96,3 +96,41 @@ def test_publishing_metrics_is_skipped_offline_sent_live_and_a_failure_is_logged
     monkeypatch.setattr(boto3, "client", broken)
     alerts.publish(run)  # must not raise
     assert "publishing run metrics to CloudWatch failed" in caplog.text
+
+
+def _reviews(actions: list[str]) -> None:
+    """Human reviews written straight to the audit log, one claim each, oldest first."""
+    for i, action in enumerate(actions):
+        stores.audit(f"CLM-R{i:03d}", "adjuster:tester", "human_review", {"action": action})
+
+
+def test_before_twenty_reviews_two_overrides_stay_quiet():
+    _reviews(["accept"] * 10 + ["override"] * 2)
+    assert alerts.evaluate_reviews("CLM-R011") == [], "with fewer than 20 reviews a rate means little, and 2 overrides is below the warning"
+
+
+def test_before_twenty_reviews_three_overrides_warn_without_the_spike_alert():
+    _reviews(["override", "accept", "accept", "override", "accept", "override"])
+    fired = alerts.evaluate_reviews("CLM-R005")
+    assert [a["rule"] for a in fired] == ["override_warning"], "3 of 6 is a warning, never the spike alert, which needs 20 reviews"
+    assert "3 of the first 6" in fired[0]["detail"] and all(c in fired[0]["detail"] for c in ("CLM-R000", "CLM-R003", "CLM-R005"))
+
+
+def test_from_twenty_reviews_the_spike_rule_replaces_the_warning():
+    _reviews(["override"] * 3 + ["accept"] * 17)
+    assert alerts.evaluate_reviews("CLM-R019") == [], "3 of 20 is under the spike limit, and the warning no longer applies"
+
+
+def test_override_alert_fires_above_a_quarter_of_the_last_twenty_and_names_the_claims():
+    _reviews(["accept"] * 15 + ["override"] * 5)
+    assert alerts.evaluate_reviews("CLM-R019") == [], "5 of 20 is exactly the limit, not above it"
+    stores.audit("CLM-R020", "adjuster:tester", "human_review", {"action": "override"})
+    fired = alerts.evaluate_reviews("CLM-R020")
+    assert [a["rule"] for a in fired] == ["override_spike"]
+    assert "6 of the last 20" in fired[0]["detail"] and "CLM-R020" in fired[0]["detail"] and "CLM-R014" not in fired[0]["detail"]
+    assert client.get("/api/metrics").json()["alerts"][0]["rule"] == "override_spike"
+
+
+def test_override_alert_looks_only_at_the_latest_twenty_and_ignores_escalations():
+    _reviews(["override"] * 10 + ["accept"] * 20 + ["escalate"] * 10)
+    assert alerts.evaluate_reviews("CLM-R039") == [], "old overrides fall out of the window, and escalations are not disagreements"

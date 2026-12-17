@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from app import alerts, events, memory
 from app.config import settings
 from app.events import EventBus, use_bus
-from app.rules import Decision, adjudicate, load_rules
+from app.rules import Decision, adjudicate, load_rules, rules_version
 from app.runstate import RunState, set_state
 from app.services import data, guardrail, stores
 from app.services.baseline import keyword_flags
@@ -66,6 +66,15 @@ async def _ingest(s: RunState, speed: float, override: str | None = None, defenc
     else:
         events.node("guardrail", "done", f"clean ({g['engine']})")
     events.edge("guardrail", "intake", "sanitised text")
+
+
+def _decision_record(s: RunState, d: Decision, mode: str) -> dict:
+    """What the audit log keeps for an AI recommendation: the outcome, and what produced it. The six flags are the model's judgement, the models are
+    the ones that actually answered for each agent (none in replay), and the rules version names the decision logic. The signals are kept by kind,
+    severity and source, without their free text."""
+    return {"decision": d.decision, "payable": d.payable, "clauses": d.clauses, "mode": mode, "run_id": s.run_id,
+            "flags": dict(s.flags), "models": {c["agent"]: c["model"] for c in s.calls}, "rules_version": rules_version(),
+            "signals": [{"kind": g.get("kind"), "severity": g.get("severity"), "source": g.get("source", "agent")} for g in s.signals]}
 
 
 async def _replay(s: RunState, speed: float) -> None:
@@ -277,8 +286,7 @@ async def run_claim(claim_id: str, mode: str | None = None, speed: float | None 
             events.edge("adjudicator", "ddb", "audit record")
             if s.decision is None:  # every path sets one: a missing decision is a bug, never an approval
                 raise RuntimeError("the run finished without a decision")
-            stores.audit(claim_id, "ai", "decision", {"decision": s.decision.decision, "payable": s.decision.payable,
-                                                      "clauses": s.decision.clauses, "mode": mode, "run_id": s.run_id})
+            stores.audit(claim_id, "ai", "decision", _decision_record(s, s.decision, mode))
             events.edge("adjudicator", "human", "for review")
             events.node("human", "waiting", "awaiting adjuster")
             ms = round((time.perf_counter() - t0) * 1000)

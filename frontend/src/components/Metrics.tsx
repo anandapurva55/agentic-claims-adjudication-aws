@@ -8,6 +8,8 @@ const RULES = [
   ['Cost spike', 'A run costs more than 3x the median of the previous 20 runs.'],
   ['Daily budget', "The day's model spend passes the budget."],
   ['Failure rate', 'More than 20% of the last 20 runs failed.'],
+  ['Override spike', 'After a review: more than 25% of the last 20 accepted or overridden reviews overrode the AI.'],
+  ['Override warning', 'After a review, before there are 20: 3 or more of the reviews so far overrode the AI.'],
 ]
 
 function Breakdown({ rows, title, note }: { rows: AgentCost[]; title: string; note: string }) {
@@ -104,7 +106,7 @@ export default function MetricsView({ m, r }: { m: Metrics | null; r: ReviewStat
       </section>
 
       <section className="panel">
-        <div className="panel-title">Alert rules <span className="muted">evaluated after every run, sent to CloudWatch</span></div>
+        <div className="panel-title">Alert rules <span className="muted">evaluated after every run and every review</span></div>
         <ul className="rules">{RULES.map(([k, v]) => <li key={k}><b>{k}</b><span>{v}</span></li>)}</ul>
       </section>
 

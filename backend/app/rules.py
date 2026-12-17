@@ -7,6 +7,7 @@ agents are evaluated against.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -23,6 +24,14 @@ CAT_DEPR = {"plastic": 50, "rubber": 50, "battery": 50, "fibreglass": 30, "glass
 
 def load_rules() -> dict:
     return json.loads((Path(settings.data_dir) / "rules.json").read_text())
+
+
+def rules_version() -> str:
+    """A short digest of the decision logic: this file and the clause registry. It is stored with every AI decision, so a later reader can tell which
+    version of the rules produced it, and two decisions made under different rules can be told apart."""
+    h = hashlib.sha256(Path(__file__).read_bytes())
+    h.update((Path(settings.data_dir) / "rules.json").read_bytes())
+    return h.hexdigest()[:12]
 
 
 @dataclass
